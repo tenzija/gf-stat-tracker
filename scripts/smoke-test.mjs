@@ -142,6 +142,11 @@ try {
     401,
   );
   assert.equal((await call("/missing-page")).status, 404);
+  assert.doesNotMatch(
+    logs,
+    /ExperimentalWarning: SQLite/,
+    "Production must use the stable SQLite driver",
+  );
   console.log(
     "PASS: personalization, complete keepsake export, session revocation, and custom 404",
   );

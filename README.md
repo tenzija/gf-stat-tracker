@@ -28,7 +28,9 @@ The project has already been set up in this workspace. No default or publicly kn
 
 ## Production hosting
 
-This is a **real Next.js App Router app running on Node**, with SQLite storage. Deploy one instance on a persistent disk, or use the included Docker image and volume. It is not a static export and must not run on ephemeral serverless storage. A future multi-instance deployment should migrate storage and rate limiting to a shared database.
+This is a **real Next.js App Router app running on Node**, with SQLite storage through `better-sqlite3`. The driver uses the existing database file and schema; switching from Node's experimental `node:sqlite` API requires no data migration or reset. Deploy one instance on a persistent disk, or use the included Docker image and volume. It is not a static export and must not run on ephemeral serverless storage. A future multi-instance deployment should migrate storage and rate limiting to a shared database.
+
+`better-sqlite3` includes a native binary. Run `npm ci` on the target operating system and Node version instead of copying `node_modules` between platforms. The Docker build installs its own Linux dependencies.
 
 1. Set `APP_URL` in `.env.local` or your hosting environment to the exact public **HTTPS** origin. This controls trusted mutation origins and absolute social-card URLs.
 2. Supply `OWNER_PASSWORD_HASH` from setup as a server-side secret. Never use a `NEXT_PUBLIC_` prefix. Changing the hash immediately invalidates all existing owner sessions.
