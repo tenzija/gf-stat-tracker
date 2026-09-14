@@ -9,12 +9,15 @@ Requires **Node.js 24+** and npm.
 ```sh
 npm ci
 npm run setup
+npm run db:check
 npm run dev
 ```
 
 Open **http://localhost:3000**. Setup generates an owner password and salted scrypt hash; the password is saved in `data/owner-access.txt`. Click **Owner access** in the footer to sign in. Save the password in your password manager, then delete that text file. Setup preserves existing `.env.local` files.
 
-The project has already been set up in this workspace. No default or publicly known password is shipped. `.env.local`, the initial password file, and the database are excluded from Git.
+Set `MONGODB_URI` in `.env.local` to the complete Atlas connection string and `MONGODB_DB=love_arcade` before checking the connection or running the app. `npm run db:check` authenticates, pings the database, and checks transaction support without writing data. Use the same server-only environment variables on your host. Credentials are never included in client bundles.
+
+The owner password is separate from your MongoDB database-user password. No default or publicly known owner password is shipped. `.env.local`, the initial password file, legacy databases, and test-server downloads are excluded from Git.
 
 ## The gift
 
@@ -28,13 +31,13 @@ The project has already been set up in this workspace. No default or publicly kn
 
 ## Production hosting
 
-This is a **real Next.js App Router app running on Node**, with SQLite storage through `better-sqlite3`. The driver uses the existing database file and schema; switching from Node's experimental `node:sqlite` API requires no data migration or reset. Deploy one instance on a persistent disk, or use the included Docker image and volume. It is not a static export and must not run on ephemeral serverless storage. A future multi-instance deployment should migrate storage and rate limiting to a shared database.
+This is a **Next.js App Router app running on Node**, using the official MongoDB driver. Atlas stores the board, stickers, milestones, owner sessions, and login/write limits. The running app needs no SQLite binary or persistent local volume. Use a transaction-capable replica set or sharded cluster; Atlas supports this configuration. A standalone local `mongod` is insufficient.
 
-`better-sqlite3` includes a native binary. Run `npm ci` on the target operating system and Node version instead of copying `node_modules` between platforms. The Docker build installs its own Linux dependencies.
+The server reuses a bounded connection pool across requests and hot reloads. Sticker writes update the counters, record, and earned milestone in one transaction; concurrent awards and duplicate retries cannot double-count a sticker or skip a milestone. Reads use a consistent snapshot. Sessions and rate-limit records have TTL indexes; expiration is also enforced explicitly, without waiting for TTL cleanup. Connection failures return a controlled error rather than silently switching databases or returning an empty board.
 
 1. Set `APP_URL` in `.env.local` or your hosting environment to the exact public **HTTPS** origin. This controls trusted mutation origins and absolute social-card URLs.
 2. Supply `OWNER_PASSWORD_HASH` from setup as a server-side secret. Never use a `NEXT_PUBLIC_` prefix. Changing the hash immediately invalidates all existing owner sessions.
-3. Mount persistent storage at `DATABASE_PATH`. Keep it outside `public/`, and back it up. Use a SQLite-aware backup or stop the app before copying the database and its WAL files; the JSON keepsake is also useful for a readable export.
+3. Supply `MONGODB_URI` and `MONGODB_DB`. Give the Atlas database user read/write access to this app's database, including index creation, and allow your server's outbound IP in Atlas Network Access. Enable backups in Atlas according to your plan; owner JSON exports provide an additional readable keepsake.
 4. Run the build and production server, or `docker compose up --build -d`. The compose service binds to loopback; place an HTTPS reverse proxy in front of it.
 5. Open the live link on both phones and verify login, sticker creation, and the third-plus celebration before gifting it.
 
@@ -43,11 +46,19 @@ npm run build
 npm run start
 ```
 
-The Docker build excludes credentials and data, runs as an unprivileged user, and includes a health check. Docker itself has not been exercised in this workspace. No website has been published or externally hosted as part of this local implementation.
+The Docker build excludes credentials and data, runs as an unprivileged user, and includes a health check. Compose reads the MongoDB credentials from `.env.local`; no local database volume is needed. Builds do not contact MongoDB. Docker itself has not been exercised in this workspace. No website has been published as part of the local implementation.
+
+Both `mongodb+srv://` and standard `mongodb://` Atlas URIs are supported. If Node reports `querySrv ECONNREFUSED` while Windows DNS succeeds, use Atlas's equivalent standard connection string with all seed hosts, TLS, the replica-set name, and authentication database. Do not disable TLS to resolve a DNS error. Keep credentials out of committed files and shell command history.
 
 Anyone with the deployed URL can view the scrapbook. Only the owner can mutate it. The page asks search engines not to index it; this is **not** viewer authentication. Deploy behind an access gate if the viewing link also needs to be private.
 
-Login uses rate limits stored in SQLite, random server sessions stored as hashes, HttpOnly/SameSite=Strict cookies, secure cookies in production, and exact Origin validation. Sessions expire after seven days. The default login limit is shared by this single-owner app. Only enable `TRUST_PROXY=true` if your reverse proxy strips and overwrites `X-Forwarded-For`.
+Login uses rate limits stored atomically in MongoDB, random server sessions stored as hashes, HttpOnly/SameSite=Strict cookies, secure cookies in production, and exact Origin validation. Sessions expire after seven days. The default login limit is shared by this single-owner app. Only enable `TRUST_PROXY=true` if your reverse proxy strips and overwrites `X-Forwarded-For`.
+
+## Import an existing SQLite board
+
+Run `npm run migrate:sqlite` once after configuring MongoDB. It reads `SQLITE_IMPORT_PATH` (default `./data/love-arcade.sqlite`) in read-only mode, validates the history, and imports the nickname, dedication, stickers, dates, IDs, and milestones in one transaction. The source file is preserved. Repeating an identical import is a no-op; a different or occupied MongoDB board is never overwritten. Keep the SQLite file until you have verified the imported board.
+
+The importer requires development dependencies (`npm ci`, not `npm ci --omit=dev`). `better-sqlite3` is retained only for this migration tool and its tests; it is not used by the running app. Existing SQLite sessions are not transferred: sign in again using the same owner password.
 
 ## Validation
 
@@ -58,9 +69,11 @@ npm run test
 npm run build
 ```
 
-After building, `npm run test:smoke` boots the compiled app on port 3100 with a separate database and checks the actual HTTP login, sticker, milestone, metadata, asset, export, and logout flows.
+After building, `npm run test:smoke` boots the compiled app on port 3100 with its own local MongoDB replica set and checks the actual HTTP login, sticker, milestone, metadata, asset, export, and logout flows.
 
-The automated suite uses an isolated in-memory database and covers authorization, origin validation, input bounds, rate limits, session expiry/revocation, duplicate-request safety, transactions, scoring, recurring milestones, and exports. It never writes sample entries into the gift's database.
+Tests start a real, isolated MongoDB replica set bound to loopback and override any inherited MongoDB credentials. They never use your Atlas cluster. The first run downloads a MongoDB server binary into ignored `test-results/mongodb-binaries`; later runs reuse it. Replica-set data is temporary and removed when the test server stops.
+
+The suite covers authorization, origin validation, input bounds, concurrent rate limits, expiry/revocation, duplicate-request safety, rollback, concurrent milestone awards, exports, and safe/idempotent SQLite imports.
 
 Responsive breakpoints cover small phones through desktop; images have explicit dimensions and responsive sizes, fonts are served locally, and confetti loads only when needed. The application uses native dialog focus trapping, accessible form labels, keyboard focus outlines, and a skip link. Browser/device visual testing must still be completed because no browser connection was available during implementation.
 
@@ -75,8 +88,8 @@ Artwork sources, generation prompts, and preparation notes are in [docs/ARTWORK.
 ```text
 src/app/           Single-page app, metadata, error states, and API routes
 src/components/    Sticker scrapbook, owner dialogs, and celebrations
-src/lib/           Shared types, SQLite storage, authentication, request validation
+src/lib/           Shared types, MongoDB storage, authentication, request validation
 public/            Local artwork, optimized characters, social card, and icons
-scripts/           Credential setup and asset preparation
+scripts/           Credential setup, connection check, SQLite importer, and assets
 tests/             Isolated behavior and security tests
 ```

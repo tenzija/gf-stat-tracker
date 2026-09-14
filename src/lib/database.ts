@@ -1,129 +1,243 @@
-import Database from "better-sqlite3";
-import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { randomUUID } from "node:crypto";
-import type { Board, Character, Milestone, Sticker, StickerKind } from "./types";
+import { MongoClient, MongoServerError, type ClientSession } from "mongodb";
+import { z } from "zod";
+import { characters, type Board, type Milestone, type Sticker } from "./types";
 
-let db: Database.Database | undefined;
-export function database() {
-  if (db) return db;
-  const path = process.env.DATABASE_PATH || "./data/love-arcade.sqlite";
-  // The database belongs to the runtime's persistent disk, never to the deployment bundle.
-  if (path !== ":memory:")
-    mkdirSync(dirname(resolve(/* turbopackIgnore: true */ path)), { recursive: true });
-  db = new Database(path);
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA busy_timeout = 5000;
-    PRAGMA foreign_keys = ON;
-    CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL, dedication TEXT NOT NULL);
-    INSERT OR IGNORE INTO settings VALUES (1, 'My Angel', 'For all the little things that make you, you. This little corner of the universe is yours.');
-    CREATE TABLE IF NOT EXISTS stickers (
-      id TEXT PRIMARY KEY,
-      kind TEXT NOT NULL CHECK (kind IN ('plus', 'minus')),
-      character TEXT NOT NULL CHECK (character IN ('kitty', 'melody', 'cinna', 'kuromi')),
-      note TEXT NOT NULL,
-      created_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS stickers_created ON stickers(created_at DESC);
-    CREATE TABLE IF NOT EXISTS milestones (id INTEGER PRIMARY KEY, positive_count INTEGER NOT NULL UNIQUE, created_at TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, credential_fingerprint TEXT NOT NULL, expires_at INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS rate_limits (key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires_at INTEGER NOT NULL);
-  `);
-  return db;
-}
+export const defaultSettings = {
+  name: "My Angel",
+  dedication:
+    "For all the little things that make you, you. This little corner of the universe is yours.",
+};
+export type BoardDocument = {
+  _id: string;
+  name: string;
+  dedication: string;
+  positiveCount: number;
+  negativeCount: number;
+  totalStickers: number;
+  legacyImportHash?: string;
+};
+export type StickerDocument = Sticker & { _id: string; sequence: number };
+export type MilestoneDocument = Milestone & { _id: number };
+export type SessionDocument = { _id: string; credentialFingerprint: string; expiresAt: Date };
+type RateLimitDocument = { _id: string; count: number; expiresAt: Date };
 
-export function readBoard(limit = 60): Board {
-  const conn = database();
-  const settings = conn.prepare("SELECT name, dedication FROM settings WHERE id = 1").get() as {
-    name: string;
-    dedication: string;
-  };
-  const counts = conn
-    .prepare(
-      "SELECT COALESCE(SUM(kind = 'plus'), 0) AS positiveCount, COALESCE(SUM(kind = 'minus'), 0) AS negativeCount, COUNT(*) AS totalStickers FROM stickers",
-    )
-    .get() as { positiveCount: number; negativeCount: number; totalStickers: number };
-  const stickers = conn
-    .prepare(
-      "SELECT id, kind, character, note, created_at AS createdAt FROM stickers ORDER BY created_at DESC, rowid DESC LIMIT ?",
-    )
-    .all(limit) as Sticker[];
-  const milestones = conn
-    .prepare(
-      "SELECT id, positive_count AS positiveCount, created_at AS createdAt FROM milestones ORDER BY id",
-    )
-    .all() as Milestone[];
+function collections(client: MongoClient, name: string) {
+  const db = client.db(name);
   return {
-    ...settings,
-    ...counts,
-    stickers,
-    milestones,
-    score: counts.positiveCount - counts.negativeCount,
-    hasMore: counts.totalStickers > stickers.length,
+    client,
+    db,
+    boards: db.collection<BoardDocument>("boards"),
+    stickers: db.collection<StickerDocument>("stickers"),
+    milestones: db.collection<MilestoneDocument>("milestones"),
+    sessions: db.collection<SessionDocument>("sessions"),
+    rateLimits: db.collection<RateLimitDocument>("rate_limits"),
   };
 }
+export type Store = ReturnType<typeof collections>;
 
-export function addSticker(input: {
-  id: string;
-  kind: StickerKind;
-  character: Character;
-  note: string;
-}) {
-  const conn = database();
-  conn.exec("BEGIN IMMEDIATE");
+// Reuse the pool across requests and development hot reloads. Connect lazily so
+// builds never need database credentials or a live Atlas connection.
+const state = globalThis as typeof globalThis & {
+  loveArcadeMongo?: { client: MongoClient; ready: Promise<Store> };
+};
+
+async function initialize(client: MongoClient, name: string) {
+  await client.connect();
+  const store = collections(client, name);
+  await Promise.all([
+    store.stickers.createIndex({ sequence: -1 }, { unique: true }),
+    store.milestones.createIndex({ positiveCount: 1 }, { unique: true }),
+    store.sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    store.rateLimits.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+  ]);
   try {
-    const existing = conn.prepare("SELECT id FROM stickers WHERE id = ?").get(input.id);
-    if (existing) {
-      conn.exec("COMMIT");
-      return { board: readBoard(), milestone: null, duplicate: true };
-    }
-    const now = new Date().toISOString();
-    conn
-      .prepare(
-        "INSERT INTO stickers (id, kind, character, note, created_at) VALUES (?, ?, ?, ?, ?)",
-      )
-      .run(input.id || randomUUID(), input.kind, input.character, input.note, now);
-    let milestone: Milestone | null = null;
-    if (input.kind === "plus") {
-      const { count } = conn
-        .prepare("SELECT COUNT(*) AS count FROM stickers WHERE kind = 'plus'")
-        .get() as { count: number };
-      if (count > 0 && count % 3 === 0) {
-        milestone = { id: count / 3, positiveCount: count, createdAt: now };
-        conn
-          .prepare(
-            "INSERT OR IGNORE INTO milestones (id, positive_count, created_at) VALUES (?, ?, ?)",
-          )
-          .run(milestone.id, count, now);
-      }
-    }
-    conn.exec("COMMIT");
-    return { board: readBoard(), milestone, duplicate: false };
+    await store.boards.updateOne(
+      { _id: "main" },
+      {
+        $setOnInsert: { ...defaultSettings, positiveCount: 0, negativeCount: 0, totalStickers: 0 },
+      },
+      { upsert: true },
+    );
   } catch (error) {
-    conn.exec("ROLLBACK");
-    throw error;
+    // Another application instance may initialize the singleton concurrently.
+    if (!(error instanceof MongoServerError && error.code === 11000)) throw error;
+  }
+  return store;
+}
+
+export function database(): Promise<Store> {
+  if (state.loveArcadeMongo) return state.loveArcadeMongo.ready;
+  const uri = process.env.MONGODB_URI?.trim();
+  const name = process.env.MONGODB_DB?.trim() || "love_arcade";
+  if (!uri || !/^mongodb(?:\+srv)?:\/\//.test(uri) || uri.includes("*****")) {
+    throw new Error("Configure a complete MONGODB_URI in the server environment.");
+  }
+  if (!/^[a-zA-Z0-9_-]{1,63}$/.test(name))
+    throw new Error("MONGODB_DB must be a valid database name.");
+  const client = new MongoClient(uri, {
+    appName: "love-arcade",
+    maxPoolSize: 10,
+    minPoolSize: 0,
+    maxIdleTimeMS: 60_000,
+    waitQueueTimeoutMS: 5_000,
+    serverSelectionTimeoutMS: 5_000,
+    connectTimeoutMS: 5_000,
+    socketTimeoutMS: 10_000,
+    retryWrites: true,
+  });
+  const ready = initialize(client, name).catch(async () => {
+    delete state.loveArcadeMongo;
+    await client.close().catch(() => undefined);
+    // Never expose a connection string, credentials, or raw driver error to visitors.
+    throw new Error(
+      "The database is temporarily unavailable. Check the server's MongoDB configuration.",
+    );
+  });
+  state.loveArcadeMongo = { client, ready };
+  return ready;
+}
+
+export async function closeDatabase() {
+  const connection = state.loveArcadeMongo;
+  delete state.loveArcadeMongo;
+  if (connection) {
+    await connection.ready.catch(() => undefined);
+    await connection.client.close();
   }
 }
 
-export function updateSettings(name: string, dedication: string) {
-  database()
-    .prepare("UPDATE settings SET name = ?, dedication = ? WHERE id = 1")
-    .run(name, dedication);
-  return readBoard();
+export async function transaction<T>(
+  store: Store,
+  operation: (session: ClientSession) => Promise<T>,
+) {
+  return store.client.withSession((session) =>
+    session.withTransaction(() => operation(session), {
+      readConcern: { level: "snapshot" },
+      writeConcern: { w: "majority" },
+      readPreference: "primary",
+      timeoutMS: 10_000,
+    }),
+  );
 }
 
-export function consumeRateLimit(key: string, max: number, durationMs: number, now = Date.now()) {
-  const conn = database();
-  conn.prepare("DELETE FROM rate_limits WHERE expires_at <= ?").run(now);
-  const row = conn
-    .prepare(
-      `INSERT INTO rate_limits (key, count, expires_at) VALUES (?, 1, ?)
-    ON CONFLICT(key) DO UPDATE SET count = count + 1 RETURNING count, expires_at AS expiresAt`,
-    )
-    .get(key, now + durationMs) as { count: number; expiresAt: number };
+async function boardSnapshot(store: Store, session: ClientSession, limit: number): Promise<Board> {
+  // The driver requires operations inside a transaction to be sequential.
+  const settings = await store.boards.findOne({ _id: "main" }, { session });
+  if (!settings) throw new Error("The board has not been initialized.");
+  const stickers = await store.stickers
+    .find({}, { session, projection: { _id: 0, sequence: 0 } })
+    .sort({ sequence: -1 })
+    .limit(limit)
+    .toArray();
+  const milestones = await store.milestones
+    .find({}, { session, projection: { _id: 0 } })
+    .sort({ id: 1 })
+    .toArray();
   return {
-    allowed: row.count <= max,
-    retryAfter: Math.max(1, Math.ceil((row.expiresAt - now) / 1000)),
+    name: settings.name,
+    dedication: settings.dedication,
+    positiveCount: settings.positiveCount,
+    negativeCount: settings.negativeCount,
+    totalStickers: settings.totalStickers,
+    score: settings.positiveCount - settings.negativeCount,
+    stickers,
+    milestones,
+    hasMore: settings.totalStickers > stickers.length,
   };
+}
+
+export async function readBoard(limit = 60): Promise<Board> {
+  const store = await database();
+  return transaction(store, (session) => boardSnapshot(store, session, limit));
+}
+
+export const stickerSchema = z
+  .object({
+    id: z.uuid(),
+    kind: z.enum(["plus", "minus"]),
+    character: z.enum(characters),
+    note: z.string().trim().min(1).max(180),
+  })
+  .strict();
+
+export async function addSticker(input: z.infer<typeof stickerSchema>) {
+  const data = stickerSchema.parse(input);
+  const store = await database();
+  return transaction(store, async (session) => {
+    const existing = await store.stickers.findOne({ _id: data.id }, { session });
+    if (existing)
+      return { board: await boardSnapshot(store, session, 60), milestone: null, duplicate: true };
+    // A shared counter serializes awards. On a write conflict, withTransaction
+    // retries the whole operation, including this duplicate check.
+    const counters = await store.boards.findOneAndUpdate(
+      { _id: "main" },
+      {
+        $inc: {
+          totalStickers: 1,
+          positiveCount: data.kind === "plus" ? 1 : 0,
+          negativeCount: data.kind === "minus" ? 1 : 0,
+        },
+      },
+      { session, returnDocument: "after" },
+    );
+    if (!counters) throw new Error("The board has not been initialized.");
+    const createdAt = new Date().toISOString();
+    await store.stickers.insertOne(
+      { ...data, _id: data.id, sequence: counters.totalStickers, createdAt },
+      { session },
+    );
+    let milestone: Milestone | null = null;
+    if (data.kind === "plus" && counters.positiveCount % 3 === 0) {
+      milestone = {
+        id: counters.positiveCount / 3,
+        positiveCount: counters.positiveCount,
+        createdAt,
+      };
+      await store.milestones.insertOne({ ...milestone, _id: milestone.id }, { session });
+    }
+    return { board: await boardSnapshot(store, session, 60), milestone, duplicate: false };
+  });
+}
+
+export async function updateSettings(name: string, dedication: string) {
+  const store = await database();
+  return transaction(store, async (session) => {
+    await store.boards.updateOne({ _id: "main" }, { $set: { name, dedication } }, { session });
+    return boardSnapshot(store, session, 60);
+  });
+}
+
+export async function consumeRateLimit(key: string, max: number, durationMs: number, now?: number) {
+  const store = await database();
+  const timestamp = now === undefined ? "$$NOW" : { $literal: new Date(now) };
+  const expired = { $lte: [{ $ifNull: ["$expiresAt", new Date(0)] }, timestamp] };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const row = await store.rateLimits.findOneAndUpdate(
+        { _id: key },
+        [
+          {
+            $set: {
+              count: { $cond: [expired, 1, { $add: ["$count", 1] }] },
+              expiresAt: { $cond: [expired, { $add: [timestamp, durationMs] }, "$expiresAt"] },
+            },
+          },
+        ],
+        { upsert: true, returnDocument: "after" },
+      );
+      if (!row) throw new Error("Rate limit could not be checked.");
+      return {
+        allowed: row.count <= max,
+        retryAfter: Math.min(
+          Math.ceil(durationMs / 1000),
+          Math.max(1, Math.ceil((row.expiresAt.getTime() - (now ?? Date.now())) / 1000)),
+        ),
+      };
+    } catch (error) {
+      // Simultaneous first requests can race on the unique key during upsert.
+      if (!(error instanceof MongoServerError && error.code === 11000) || attempt === 2)
+        throw error;
+    }
+  }
+  throw new Error("Rate limit could not be checked.");
 }

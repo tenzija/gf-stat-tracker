@@ -9,9 +9,3 @@ services:
       - .env.local
     environment:
       NODE_ENV: production
-      DATABASE_PATH: /app/data/love-arcade.sqlite
-    volumes:
-      - love-arcade-data:/app/data
-
-volumes:
-  love-arcade-data:
