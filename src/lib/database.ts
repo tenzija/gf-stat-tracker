@@ -1,17 +1,17 @@
-import { DatabaseSync } from "node:sqlite";
+import Database from "better-sqlite3";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Board, Character, Milestone, Sticker, StickerKind } from "./types";
 
-let db: DatabaseSync | undefined;
+let db: Database.Database | undefined;
 export function database() {
   if (db) return db;
   const path = process.env.DATABASE_PATH || "./data/love-arcade.sqlite";
   // The database belongs to the runtime's persistent disk, never to the deployment bundle.
   if (path !== ":memory:")
     mkdirSync(dirname(resolve(/* turbopackIgnore: true */ path)), { recursive: true });
-  db = new DatabaseSync(path);
+  db = new Database(path);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
