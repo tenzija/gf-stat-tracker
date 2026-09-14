@@ -18,32 +18,34 @@ export async function verifyPassword(password: string) {
   return timingSafeEqual(actual, Buffer.from(expected, "hex"));
 }
 
-export function createSession() {
+export async function createSession() {
   if (!ownerConfigured()) throw new Error("Owner access is not configured.");
   const token = randomBytes(32).toString("base64url");
-  const conn = database();
-  conn.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(Date.now());
-  conn
-    .prepare("INSERT INTO sessions VALUES (?, ?, ?)")
-    .run(
-      digest(token),
-      digest(process.env.OWNER_PASSWORD_HASH!),
-      Date.now() + SESSION_AGE_SECONDS * 1000,
-    );
+  const store = await database();
+  await store.sessions.insertOne({
+    _id: digest(token),
+    credentialFingerprint: digest(process.env.OWNER_PASSWORD_HASH!),
+    expiresAt: new Date(Date.now() + SESSION_AGE_SECONDS * 1000),
+  });
   return token;
 }
 
-export function hasSession(token: string | undefined) {
+export async function hasSession(token: string | undefined) {
   if (!token || !/^[\w-]{43}$/.test(token) || !ownerConfigured()) return false;
+  const store = await database();
+  // TTL cleanup is eventual. Enforce expiration during authentication too.
   return Boolean(
-    database()
-      .prepare(
-        "SELECT token_hash FROM sessions WHERE token_hash = ? AND credential_fingerprint = ? AND expires_at > ?",
-      )
-      .get(digest(token), digest(process.env.OWNER_PASSWORD_HASH!), Date.now()),
+    await store.sessions.findOne(
+      {
+        _id: digest(token),
+        credentialFingerprint: digest(process.env.OWNER_PASSWORD_HASH!),
+        expiresAt: { $gt: new Date() },
+      },
+      { projection: { _id: 1 } },
+    ),
   );
 }
 
-export function removeSession(token: string | undefined) {
-  if (token) database().prepare("DELETE FROM sessions WHERE token_hash = ?").run(digest(token));
+export async function removeSession(token: string | undefined) {
+  if (token) await (await database()).sessions.deleteOne({ _id: digest(token) });
 }

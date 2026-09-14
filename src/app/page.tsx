@@ -7,10 +7,9 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export default async function Page() {
   const cookieStore = await cookies();
-  return (
-    <LoveArcade
-      initialBoard={readBoard()}
-      initialOwner={hasSession(cookieStore.get(SESSION_COOKIE)?.value)}
-    />
-  );
+  const [board, owner] = await Promise.all([
+    readBoard(),
+    hasSession(cookieStore.get(SESSION_COOKIE)?.value),
+  ]);
+  return <LoveArcade initialBoard={board} initialOwner={owner} />;
 }

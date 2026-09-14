@@ -13,7 +13,7 @@ const hash = scryptSync(password, salt, 64).toString("hex");
 mkdirSync("data", { recursive: true });
 writeFileSync(
   envPath,
-  `OWNER_PASSWORD_HASH=scrypt:${salt}:${hash}\nAPP_URL=http://localhost:3000\nDATABASE_PATH=./data/love-arcade.sqlite\nTRUST_PROXY=false\n`,
+  `OWNER_PASSWORD_HASH=scrypt:${salt}:${hash}\nAPP_URL=http://localhost:3000\nMONGODB_URI=\nMONGODB_DB=love_arcade\nTRUST_PROXY=false\n`,
   { mode: 0o600 },
 );
 writeFileSync(
@@ -22,4 +22,6 @@ writeFileSync(
   { mode: 0o600 },
 );
 console.log("Owner access created. Your private password is in data/owner-access.txt.");
-console.log("Store it in your password manager. Run npm run dev to open Love Arcade.");
+console.log(
+  "Store it in your password manager. Set MONGODB_URI in .env.local, then run npm run dev.",
+);

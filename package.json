@@ -13,7 +13,9 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "assets": "node scripts/prepare-assets.mjs",
-    "test:smoke": "node scripts/smoke-test.mjs"
+    "test:smoke": "node scripts/smoke-test.mjs",
+    "migrate:sqlite": "tsx scripts/migrate-sqlite.ts",
+    "db:check": "node scripts/check-mongodb.mjs"
   },
   "engines": {
     "node": ">=24.0.0"
@@ -21,9 +23,9 @@
   "dependencies": {
     "@fontsource/nunito": "^5.3.0",
     "@fontsource/press-start-2p": "^5.3.0",
-    "better-sqlite3": "^13.0.3",
     "canvas-confetti": "^1.9.4",
     "lucide-react": "^1.46.0",
+    "mongodb": "^7.6.0",
     "next": "^16.3.5",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
@@ -36,8 +38,10 @@
     "@types/node": "^24.13.4",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "better-sqlite3": "^13.0.3",
     "eslint": "^9.39.5",
     "eslint-config-next": "^16.3.5",
+    "mongodb-memory-server-core": "^11.2.0",
     "prettier": "^3.9.6",
     "tsx": "^4.23.13",
     "typescript": "^6.0.3"

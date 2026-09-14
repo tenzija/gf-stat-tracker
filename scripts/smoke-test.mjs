@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID, scryptSync } from "node:crypto";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { startTestMongo } from "../tests/mongo-test-server.mjs";
 
 // This test boots the compiled app against its own database, never the gift's data.
-mkdirSync("test-results", { recursive: true });
-const testDirectory = mkdtempSync(resolve("test-results", "production-"));
+const mongo = await startTestMongo();
 const port = 3100;
 const origin = `http://localhost:${port}`;
 const password = randomBytes(18).toString("base64url");
@@ -20,7 +18,8 @@ const server = spawn(
       ...process.env,
       NODE_ENV: "production",
       APP_URL: origin,
-      DATABASE_PATH: join(testDirectory, "smoke.sqlite"),
+      MONGODB_URI: mongo.getUri(),
+      MONGODB_DB: "love_arcade_smoke",
       OWNER_PASSWORD_HASH: hash,
       TRUST_PROXY: "false",
       NEXT_TELEMETRY_DISABLED: "1",
@@ -145,11 +144,12 @@ try {
   assert.doesNotMatch(
     logs,
     /ExperimentalWarning: SQLite/,
-    "Production must use the stable SQLite driver",
+    "The MongoDB-backed app must not load legacy experimental SQLite code",
   );
   console.log(
     "PASS: personalization, complete keepsake export, session revocation, and custom 404",
   );
 } finally {
   server.kill();
+  await mongo.stop();
 }
