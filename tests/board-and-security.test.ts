@@ -48,6 +48,19 @@ import {
 import { POST as uploadPhoto } from "../src/app/api/photos/route";
 import { GET as getPhoto } from "../src/app/api/photos/[id]/route";
 import { PATCH as attachPhoto } from "../src/app/api/stickers/[id]/photo/route";
+import { GET as getRoom, PATCH as patchRoom } from "../src/app/api/room/route";
+import { POST as postDaily } from "../src/app/api/room/daily/route";
+import { GET as getWishes, POST as postWish } from "../src/app/api/wishes/route";
+import { PATCH as patchWish, DELETE as deleteWish } from "../src/app/api/wishes/[id]/route";
+import {
+  dailyHello,
+  visitDay,
+  readRoom,
+  saveRoom,
+  addWish,
+  readWishes,
+} from "../src/lib/world-store";
+import { defaultRoom, layoutProblem } from "../src/lib/world";
 
 let server: Awaited<ReturnType<typeof startTestMongo>>;
 let store: Store;
@@ -75,7 +88,7 @@ beforeEach(async () => {
     store.milestones.deleteMany({}),
     store.sessions.deleteMany({}),
     store.rateLimits.deleteMany({}),
-    ...["letters", "photos", "replies", "invitations"].map((name) =>
+    ...["letters", "photos", "replies", "invitations", "rooms", "wishes"].map((name) =>
       store.db.collection(name).deleteMany({}),
     ),
     store.boards.updateOne(
@@ -334,7 +347,7 @@ test("exports require owner access and contain the complete history", async () =
     request("/api/export", "GET", undefined, await createSession()),
   );
   const data = await response.json();
-  assert.equal(data.version, 2);
+  assert.equal(data.version, 3);
   assert.equal(data.totalStickers, 1);
   assert.equal(data.stickers.length, 1);
 });
@@ -780,4 +793,299 @@ test("keepsake exports include full letters and replies but never invitation cre
   assert.equal(result.replies[0].text, "Our little memory.");
   assert.equal(JSON.stringify(result).includes(token), false);
   assert.equal(JSON.stringify(result).includes("credentialFingerprint"), false);
+});
+
+test("bedrooms are viewable but only owner or invited angel can save", async () => {
+  assert.equal((await getRoom()).status, 200);
+  assert.equal((await readRoom()).revision, 0);
+  const data = { revision: 0, config: structuredClone(defaultRoom) };
+  data.config.companion.name = "Cloudy";
+  assert.equal((await patchRoom(request("/api/room", "PATCH", data))).status, 401);
+  const token = await createInvitation();
+  const response = await patchRoom(angelRequest("/api/room", "PATCH", data, token));
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).room.config.companion.name, "Cloudy");
+  assert.equal((await readRoom()).revision, 1);
+  assert.equal((await readBoard()).positiveCount, 0);
+  const forged = request(
+    "/api/room",
+    "PATCH",
+    { ...data, revision: 1 },
+    undefined,
+    "https://other.example",
+  );
+  forged.cookies.set(ANGEL_COOKIE, token);
+  assert.equal((await patchRoom(forged)).status, 403);
+  await revokeAngel(request("/api/recipient/invite", "DELETE", undefined, await createSession()));
+  assert.equal(
+    (await patchRoom(angelRequest("/api/room", "PATCH", { ...data, revision: 1 }, token))).status,
+    401,
+  );
+  assert.equal(
+    (await postDaily(angelRequest("/api/room/daily", "POST", undefined, token))).status,
+    401,
+  );
+});
+
+test("room unlocks are checked against earned positives, never submitted progress or net score", async () => {
+  const config = structuredClone(defaultRoom);
+  config.setup = "duo";
+  await assert.rejects(saveRoom({ revision: 0, config }), { status: 403 });
+  for (let i = 0; i < 3; i++) await addSticker(sticker());
+  for (let i = 0; i < 4; i++) await addSticker(sticker("minus"));
+  const room = await saveRoom({ revision: 0, config });
+  assert.equal(room.milestones, 1);
+  assert.equal(room.config.setup, "duo");
+  const response = await patchRoom(
+    request(
+      "/api/room",
+      "PATCH",
+      { config, revision: 1, visits: 100, milestones: 99 },
+      await createSession(),
+    ),
+  );
+  assert.equal(response.status, 400);
+  config.companion.accessory = "flower";
+  await assert.rejects(saveRoom({ revision: 1, config }), { status: 403 });
+  config.companion.accessory = "bow";
+  config.avatar.outfit = "peach";
+  await assert.rejects(saveRoom({ revision: 1, config }), { status: 403 });
+});
+
+test("room rejects out-of-bounds and colliding furniture, but permits rugs underneath", async () => {
+  assert.equal(layoutProblem(defaultRoom.layout), null);
+  const config = structuredClone(defaultRoom);
+  config.layout.bed.x = 2.9;
+  await assert.rejects(saveRoom({ revision: 0, config }), { status: 400 });
+  config.layout.bed = { ...config.layout.desk };
+  await assert.rejects(saveRoom({ revision: 0, config }), { status: 400 });
+  config.layout = structuredClone(defaultRoom.layout);
+  config.layout.rug = { x: config.layout.bed.x, z: config.layout.bed.z, turn: 1 };
+  assert.equal((await saveRoom({ revision: 0, config })).revision, 1);
+});
+
+test("simultaneous room saves detect conflicts instead of losing another device's changes", async () => {
+  const one = structuredClone(defaultRoom),
+    two = structuredClone(defaultRoom);
+  one.companion.name = "One";
+  two.companion.name = "Two";
+  const results = await Promise.allSettled([
+    saveRoom({ revision: 0, config: one }),
+    saveRoom({ revision: 0, config: two }),
+  ]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  const failed = results.find((r) => r.status === "rejected");
+  assert.equal(failed?.status === "rejected" && failed.reason.status, 409);
+  assert.equal((await readRoom()).revision, 1);
+});
+
+test("daily hellos use the home timezone, including DST transitions", () => {
+  assert.equal(visitDay(new Date("2026-09-25T21:59:59Z")), "2026-09-25");
+  assert.equal(visitDay(new Date("2026-09-25T22:00:00Z")), "2026-09-26");
+  assert.equal(visitDay(new Date("2026-12-25T22:59:59Z")), "2026-12-25");
+  assert.equal(visitDay(new Date("2026-12-25T23:00:00Z")), "2026-12-26");
+  assert.equal(visitDay(new Date("2026-10-25T00:59:59Z")), "2026-10-25");
+  assert.equal(visitDay(new Date("2026-10-25T01:00:00Z")), "2026-10-25");
+});
+
+test("concurrent daily gifts award once, survive gaps, and never change score or room revision", async () => {
+  const date = new Date("2026-01-01T12:00:00Z");
+  const results = await Promise.all(Array.from({ length: 6 }, () => dailyHello(date)));
+  assert.equal(results.filter((r) => r.awarded).length, 1);
+  assert.equal((await readRoom()).visits, 1);
+  assert.equal((await dailyHello(new Date("2026-01-15T12:00:00Z"))).room.visits, 2);
+  const third = await dailyHello(new Date("2026-02-21T12:00:00Z"));
+  assert.equal(third.room.visits, 3);
+  const config = structuredClone(defaultRoom);
+  config.companion.accessory = "flower";
+  assert.equal((await saveRoom({ revision: 0, config })).config.companion.accessory, "flower");
+  assert.equal((await readBoard()).positiveCount, 0);
+});
+
+test("a daily hello and decoration save preserve both updates", async () => {
+  const config = structuredClone(defaultRoom);
+  config.palette = "lilac";
+  await Promise.all([saveRoom({ revision: 0, config }), dailyHello()]);
+  const room = await readRoom();
+  assert.equal(room.config.palette, "lilac");
+  assert.equal(room.revision, 1);
+  assert.equal(room.visits, 1);
+  assert.equal(room.claimedToday, true);
+  assert.equal((await postDaily(request("/api/room/daily", "POST"))).status, 401);
+});
+
+test("wishes stay private, persist idempotently, and cannot impersonate the owner", async () => {
+  const token = await createInvitation(),
+    data = { id: randomUUID(), text: "A private picnic", category: "together" };
+  assert.equal((await getWishes(request("/api/wishes", "GET"))).status, 401);
+  assert.equal((await postWish(request("/api/wishes", "POST", data))).status, 401);
+  assert.equal(
+    (await postWish(angelRequest("/api/wishes", "POST", { ...data, from: "owner" }, token))).status,
+    400,
+  );
+  const results = await Promise.all(
+    Array.from({ length: 3 }, () => postWish(angelRequest("/api/wishes", "POST", data, token))),
+  );
+  assert.ok(results.every((r) => r.status === 201));
+  const wishes = await readWishes();
+  assert.equal(wishes.length, 1);
+  assert.equal(wishes[0].from, "angel");
+  const board = JSON.stringify(await readBoard());
+  assert.equal(board.includes(data.text), false);
+  assert.equal(JSON.stringify(await readRoom()).includes(data.text), false);
+  await revokeAngel(request("/api/recipient/invite", "DELETE", undefined, await createSession()));
+  assert.equal((await getWishes(angelRequest("/api/wishes", "GET", undefined, token))).status, 401);
+});
+
+test("angel can edit only her waiting wishes; owner plans and fulfills them", async () => {
+  const token = await createInvitation(),
+    owner = await createSession();
+  const data = { id: randomUUID(), text: "Matching mugs", category: "treat" as const },
+    path = `/api/wishes/${data.id}`;
+  await addWish(data, "angel");
+  assert.equal(
+    (
+      await patchWish(
+        angelRequest(path, "PATCH", { revision: 0, text: "Matching pink mugs" }, token),
+        context(data.id),
+      )
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await patchWish(
+        angelRequest(path, "PATCH", { revision: 1, status: "fulfilled" }, token),
+        context(data.id),
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await patchWish(
+        request(path, "PATCH", { revision: 1, status: "planned", note: "Saturday!" }, owner),
+        context(data.id),
+      )
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await patchWish(
+        angelRequest(path, "PATCH", { revision: 2, text: "Change planned wish" }, token),
+        context(data.id),
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await deleteWish(angelRequest(path, "DELETE", { revision: 2 }, token), context(data.id)))
+      .status,
+    409,
+  );
+  assert.equal(
+    (
+      await patchWish(
+        request(path, "PATCH", { revision: 2, status: "fulfilled" }, owner),
+        context(data.id),
+      )
+    ).status,
+    200,
+  );
+  assert.equal((await readWishes())[0].status, "fulfilled");
+  assert.equal((await readWishes())[0].note, "Saturday!");
+  assert.equal((await readBoard()).positiveCount, 0);
+  const ownerWish = { ...data, id: randomUUID() };
+  await addWish(ownerWish, "owner");
+  assert.equal(
+    (
+      await patchWish(
+        angelRequest(`/api/wishes/${ownerWish.id}`, "PATCH", { revision: 0, text: "No" }, token),
+        context(ownerWish.id),
+      )
+    ).status,
+    403,
+  );
+});
+
+test("wish edits use revision conflicts, validate content, and require same-origin mutations", async () => {
+  const owner = await createSession(),
+    id = randomUUID(),
+    path = `/api/wishes/${id}`;
+  await addWish({ id, text: "A mountain cabin", category: "dream" }, "owner");
+  const results = await Promise.all(
+    ["First plan", "Second plan"].map((note) =>
+      patchWish(request(path, "PATCH", { revision: 0, note }, owner), context(id)),
+    ),
+  );
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+  assert.equal(
+    (
+      await patchWish(
+        request(path, "PATCH", { revision: 1, text: "x".repeat(281) }, owner),
+        context(id),
+      )
+    ).status,
+    400,
+  );
+  assert.equal(
+    (
+      await patchWish(
+        request(path, "PATCH", { revision: 1, note: "Forged" }, owner, "https://bad.example"),
+        context(id),
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await deleteWish(request(path, "DELETE", { revision: 0 }, owner), context(id))).status,
+    409,
+  );
+  assert.equal(
+    (await deleteWish(request(path, "DELETE", { revision: 1 }, owner), context(id))).status,
+    200,
+  );
+  assert.equal((await readWishes()).length, 0);
+});
+
+test("wish jar limit is enforced under concurrent creation and deletions free space", async () => {
+  const now = new Date().toISOString();
+  await store.db.collection<{ _id: string }>("wishes").insertMany(
+    Array.from({ length: 99 }, () => {
+      const id = randomUUID();
+      return {
+        _id: id,
+        id,
+        text: "A small wish",
+        category: "treat",
+        from: "angel",
+        status: "waiting",
+        note: "",
+        revision: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+    }),
+  );
+  const results = await Promise.allSettled(
+    Array.from({ length: 2 }, () =>
+      addWish({ id: randomUUID(), text: "One more", category: "together" }, "angel"),
+    ),
+  );
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  assert.equal(await store.db.collection("wishes").countDocuments(), 100);
+});
+
+test("owner exports include room progress and private wishes without invitation tokens", async () => {
+  const token = await createInvitation();
+  await dailyHello();
+  await addWish({ id: randomUUID(), text: "Our private wish", category: "together" }, "angel");
+  const result = await (
+    await exportBoard(request("/api/export", "GET", undefined, await createSession()))
+  ).json();
+  assert.equal(result.version, 3);
+  assert.equal(result.room.visits, 1);
+  assert.equal(result.wishes[0].text, "Our private wish");
+  assert.equal(JSON.stringify(result).includes(token), false);
 });

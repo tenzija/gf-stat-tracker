@@ -61,6 +61,7 @@ async function initialize(client: MongoClient, name: string) {
     store.db.collection("photos").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     store.db.collection("letters").createIndex({ createdAt: -1, id: -1 }),
     store.db.collection("replies").createIndex({ stickerId: 1, createdAt: 1, id: 1 }),
+    store.db.collection("wishes").createIndex({ createdAt: -1, id: -1 }),
   ]);
   try {
     await store.boards.updateOne(

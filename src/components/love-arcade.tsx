@@ -37,6 +37,7 @@ import {
 } from "lucide-react";
 import { Dialog } from "./dialog";
 import { LoveLetters } from "./love-letters";
+import { LittleWorld } from "./little-world";
 import { MomentDialog } from "./moment-dialog";
 import { PhotoPicker } from "./photo-picker";
 import { InvitationControls, useRecipientAccess } from "./recipient-access";
@@ -145,6 +146,7 @@ export function LoveArcade({
     lock: lockReplies,
   } = useRecipientAccess();
   const [lettersOpen, setLettersOpen] = useState(false);
+  const [worldOpen, setWorldOpen] = useState(false);
   const [preferences, setPreferences] = useState<Preferences>({ sound: false, motion: true });
   const [modal, setModal] = useState<Modal>(null);
   const [filter, setFilter] = useState<"all" | "photos" | StickerKind>("all");
@@ -164,8 +166,8 @@ export function LoveArcade({
     celebrationRef.current = celebrate;
   }, [celebrate]);
   useEffect(() => {
-    modalOpen.current = Boolean(modal || milestone || selectedSticker || lettersOpen);
-  }, [modal, milestone, selectedSticker, lettersOpen]);
+    modalOpen.current = Boolean(modal || milestone || selectedSticker || lettersOpen || worldOpen);
+  }, [modal, milestone, selectedSticker, lettersOpen, worldOpen]);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -306,6 +308,9 @@ export function LoveArcade({
           </a>
           <a href="#love-letters">
             <MessageCircleHeart size={15} /> Love letters
+          </a>
+          <a href="#little-world">
+            <Sparkles size={15} /> Her world
           </a>
         </nav>
         <div className="header-tools">
@@ -758,6 +763,14 @@ export function LoveArcade({
           </aside>
         </div>
 
+        <LittleWorld
+          owner={owner}
+          recipient={recipient}
+          motion={preferences.motion}
+          milestones={Math.floor(board.positiveCount / 3)}
+          onModalChange={setWorldOpen}
+        />
+
         <LoveLetters
           letters={board.letters}
           owner={owner}
@@ -900,7 +913,7 @@ export function LoveArcade({
         </button>
         {recipient && (
           <button className="subtle-link" onClick={() => void lockReplies()}>
-            <LockKeyhole size={13} /> Lock my replies
+            <LockKeyhole size={13} /> Lock my personal access
           </button>
         )}
       </footer>
@@ -1316,7 +1329,7 @@ function SettingsDialog({
         <Download size={15} /> Download a keepsake of all your moments
       </a>
       <p className="field-hint">
-        Includes your letters, reactions, and replies. Download photo files from their individual
+        Includes your letters, replies, room, and wishes. Download photo files from their individual
         moments.
       </p>
       <InvitationControls />
