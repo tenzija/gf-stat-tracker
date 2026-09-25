@@ -2,6 +2,7 @@ import { z } from "zod";
 import { database, transaction } from "./database";
 import { KeepsakeError } from "./keepsake-errors";
 import { characters } from "./types";
+import { canEquipTreasure, emptyTreasures, MAX_TREASURE_TIER } from "./treasures";
 import {
   accessories,
   decorations,
@@ -32,6 +33,15 @@ export const roomSchema = z
     revision: z.number().int().min(0),
     config: z
       .object({
+        treasures: z
+          .object({
+            room: z.number().int().min(1).max(MAX_TREASURE_TIER).nullable(),
+            companion: z.number().int().min(1).max(MAX_TREASURE_TIER).nullable(),
+            repairRoom: z.boolean(),
+            repairCompanion: z.boolean(),
+          })
+          .strict()
+          .default(emptyTreasures),
         palette: selection(palettes),
         setup: z.enum(["cozy", "duo", "streamer", "celestial"]),
         decor: z.enum(["hearts", "clouds", "stars", "galaxy"]),
@@ -61,6 +71,7 @@ export const roomSchema = z
             seat: placement,
             avatar: placement,
             companion: placement,
+            treasure: placement.default(defaultRoom.layout.treasure),
           })
           .strict(),
       })
@@ -90,29 +101,44 @@ export function visitDay(now = new Date()) {
     day: "2-digit",
   }).format(now);
 }
-function view(room: RoomDocument, positiveCount: number, day = visitDay()): RoomState {
+function view(
+  room: RoomDocument,
+  positiveCount: number,
+  day = visitDay(),
+  mendedCount?: number,
+): RoomState {
   return {
-    config: room.config,
+    config: {
+      ...room.config,
+      treasures: { ...emptyTreasures, ...room.config.treasures },
+      layout: { ...defaultRoom.layout, ...room.config.layout },
+    },
     revision: room.revision,
     visits: room.visits,
     claimedToday: room.lastVisit === day,
     day,
     milestones: Math.floor(positiveCount / 3),
+    ...(mendedCount === undefined ? {} : { mendedCount }),
   };
 }
-export async function readRoom() {
+export async function readRoom(personal = false) {
   const store = await database();
   return transaction(store, async (session) => {
     const board = await store.boards.findOne({ _id: "main" }, { session });
     const room = await store.db
       .collection<RoomDocument>("rooms")
       .findOne({ _id: "main" }, { session });
-    return view(room || emptyRoom(), board?.positiveCount || 0);
+    return view(
+      room || emptyRoom(),
+      board?.positiveCount || 0,
+      visitDay(),
+      personal ? board?.mendedCount || 0 : undefined,
+    );
   });
 }
 export async function saveRoom(input: { revision: number; config: RoomConfig }) {
   const { config, revision } = roomSchema.parse(input);
-  const problem = layoutProblem(config.layout);
+  const problem = layoutProblem(config.layout, config.treasures.room !== null);
   if (problem) throw new KeepsakeError(400, problem);
   const store = await database();
   return transaction(store, async (session) => {
@@ -130,6 +156,19 @@ export async function saveRoom(input: { revision: number; config: RoomConfig }) 
         "Your room changed on another device. Reload the saved room before decorating again.",
       );
     const milestones = Math.floor((board?.positiveCount || 0) / 3);
+    for (const slot of ["room", "companion"] as const) {
+      const tier = config.treasures[slot];
+      if (tier !== null && !canEquipTreasure(tier, slot, milestones))
+        throw new KeepsakeError(
+          403,
+          "That treasure belongs to a later sparkle tier or a different slot.",
+        );
+    }
+    if ((config.treasures.repairRoom || config.treasures.repairCompanion) && !board?.mendedCount)
+      throw new KeepsakeError(
+        403,
+        "Your mended-heart keepsakes unlock after your first acknowledged repair.",
+      );
     const items = [
       palettes.find((p) => p.id === config.palette)!,
       palettes.find((p) => p.id === config.avatar.outfit)!,
@@ -145,7 +184,7 @@ export async function saveRoom(input: { revision: number; config: RoomConfig }) 
       );
     const next = { ...room, config, revision: revision + 1 };
     await collection.replaceOne({ _id: "main" }, next, { session, upsert: true });
-    return view(next, board?.positiveCount || 0);
+    return view(next, board?.positiveCount || 0, visitDay(), board?.mendedCount || 0);
   });
 }
 export async function dailyHello(now = new Date()) {
@@ -165,7 +204,7 @@ export async function dailyHello(now = new Date()) {
       room.visits++;
       await collection.replaceOne({ _id: "main" }, room, { session, upsert: true });
     }
-    return { room: view(room, board?.positiveCount || 0, day), awarded };
+    return { room: view(room, board?.positiveCount || 0, day, board?.mendedCount || 0), awarded };
   });
 }
 export const wishSchema = z

@@ -1,10 +1,14 @@
 "use client";
 import dynamic from "next/dynamic";
-import { useEffect, useState } from "react";
 import { ArrowUpRight, Gamepad2, Heart, Sparkles } from "lucide-react";
 import { JarArt } from "./jar-art";
 const Bedroom = dynamic(() => import("./pixel-bedroom"));
 const WishJar = dynamic(() => import("./wish-jar"));
+export type WorldSelection = {
+  page: "room" | "wishes";
+  initialTreasure?: number;
+  inventory?: boolean;
+} | null;
 
 function RoomIllustration() {
   return (
@@ -77,19 +81,16 @@ export function LittleWorld({
   recipient,
   motion,
   milestones,
-  onModalChange,
+  selection,
+  onSelect,
 }: {
   owner: boolean;
   recipient: boolean;
   motion: boolean;
   milestones: number;
-  onModalChange: (open: boolean) => void;
+  selection: WorldSelection;
+  onSelect: (selection: WorldSelection) => void;
 }) {
-  const [open, setOpen] = useState<"room" | "wishes" | null>(null);
-  useEffect(() => {
-    onModalChange(Boolean(open));
-    return () => onModalChange(false);
-  }, [open, onModalChange]);
   return (
     <section
       className={`little-world ${motion ? "" : "world-still"}`}
@@ -110,7 +111,7 @@ export function LittleWorld({
         </span>
       </div>
       <div className="world-portals">
-        <button className="world-portal bedroom-portal" onClick={() => setOpen("room")}>
+        <button className="world-portal bedroom-portal" onClick={() => onSelect({ page: "room" })}>
           <div className="portal-copy">
             <span className="portal-kicker">
               <Gamepad2 size={14} /> YOUR VERY OWN MINI WORLD
@@ -136,7 +137,7 @@ export function LittleWorld({
             </span>
           </div>
         </button>
-        <button className="world-portal jar-portal" onClick={() => setOpen("wishes")}>
+        <button className="world-portal jar-portal" onClick={() => onSelect({ page: "wishes" })}>
           <div>
             <span className="portal-kicker">
               <Sparkles size={14} /> LITTLE WISHES, BIG POSSIBILITIES
@@ -154,15 +155,21 @@ export function LittleWorld({
           <JarArt />
         </button>
       </div>
-      {open === "room" && (
-        <Bedroom editable={owner || recipient} motion={motion} onClose={() => setOpen(null)} />
+      {selection?.page === "room" && (
+        <Bedroom
+          editable={owner || recipient}
+          motion={motion}
+          onClose={() => onSelect(null)}
+          initialTreasure={selection.initialTreasure}
+          inventory={selection.inventory}
+        />
       )}
-      {open === "wishes" && (
+      {selection?.page === "wishes" && (
         <WishJar
           owner={owner}
           recipient={recipient}
           motion={motion}
-          onClose={() => setOpen(null)}
+          onClose={() => onSelect(null)}
         />
       )}
     </section>

@@ -1,4 +1,5 @@
 import type { Character } from "./types";
+import { emptyTreasures, type EquippedTreasures } from "./treasures";
 
 export type Swatch = {
   id: string;
@@ -70,10 +71,12 @@ export const pieceNames = {
   seat: "Pouf",
   avatar: "Your avatar",
   companion: "Companion",
+  treasure: "Treasure stand",
 } as const;
 export type Piece = keyof typeof pieceNames;
 export type Placement = { x: number; z: number; turn: number };
 export type RoomConfig = {
+  treasures: EquippedTreasures;
   palette: string;
   setup: (typeof setups)[number]["id"];
   decor: (typeof decorations)[number]["id"];
@@ -93,6 +96,7 @@ export type RoomConfig = {
   layout: Record<Piece, Placement>;
 };
 export const defaultRoom: RoomConfig = {
+  treasures: { ...emptyTreasures },
   palette: "rose",
   setup: "cozy",
   decor: "hearts",
@@ -112,6 +116,7 @@ export const defaultRoom: RoomConfig = {
     seat: { x: 2.15, z: 1.9, turn: 0 },
     avatar: { x: 0.05, z: 0.9, turn: 0 },
     companion: { x: 1.05, z: 1.35, turn: 0 },
+    treasure: { x: -1.3, z: 1.65, turn: 0 },
   },
 };
 export type RoomState = {
@@ -121,6 +126,7 @@ export type RoomState = {
   claimedToday: boolean;
   day: string;
   milestones: number;
+  mendedCount?: number;
 };
 export const wishCategories = ["together", "treat", "dream"] as const;
 export type Wish = {
@@ -172,8 +178,9 @@ export const footprints: Record<Piece, [number, number]> = {
   seat: [0.85, 0.85],
   avatar: [0.75, 0.65],
   companion: [1.35, 0.65],
+  treasure: [0.95, 0.95],
 };
-export function layoutProblem(layout: RoomConfig["layout"]): string | null {
+export function layoutProblem(layout: RoomConfig["layout"], hasTreasure = false): string | null {
   const pieces = Object.keys(pieceNames) as Piece[];
   const rectangles = pieces.map((piece) => {
     const p = layout[piece];
@@ -191,7 +198,9 @@ export function layoutProblem(layout: RoomConfig["layout"]): string | null {
     if (rect.minX < -2.95 || rect.maxX > 2.95 || rect.minZ < -2.95 || rect.maxZ > 2.95)
       return `Keep the ${pieceNames[rect.piece].toLowerCase()} inside the room.`;
   }
-  const solids = rectangles.filter((r) => ["bed", "desk", "plant", "seat"].includes(r.piece));
+  const solids = rectangles.filter((r) =>
+    ["bed", "desk", "plant", "seat", ...(hasTreasure ? ["treasure"] : [])].includes(r.piece),
+  );
   for (let i = 0; i < solids.length; i++)
     for (let j = i + 1; j < solids.length; j++) {
       const a = solids[i],

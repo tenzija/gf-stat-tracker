@@ -37,7 +37,9 @@ import {
 } from "lucide-react";
 import { Dialog } from "./dialog";
 import { LoveLetters } from "./love-letters";
-import { LittleWorld } from "./little-world";
+import { LittleWorld, type WorldSelection } from "./little-world";
+import { TreasureReward } from "./treasure-inventory";
+import { getTreasure } from "@/lib/treasures";
 import { MomentDialog } from "./moment-dialog";
 import { PhotoPicker } from "./photo-picker";
 import { InvitationControls, useRecipientAccess } from "./recipient-access";
@@ -146,7 +148,7 @@ export function LoveArcade({
     lock: lockReplies,
   } = useRecipientAccess();
   const [lettersOpen, setLettersOpen] = useState(false);
-  const [worldOpen, setWorldOpen] = useState(false);
+  const [worldOpen, setWorldOpen] = useState<WorldSelection>(null);
   const [preferences, setPreferences] = useState<Preferences>({ sound: false, motion: true });
   const [modal, setModal] = useState<Modal>(null);
   const [filter, setFilter] = useState<"all" | "photos" | StickerKind>("all");
@@ -548,6 +550,12 @@ export function LoveArcade({
               </div>
               <span className="collection-sort">newest first</span>
             </div>
+            {filter === "minus" && (owner || recipient) && (
+              <p className="repair-collection-hint">
+                <HeartHandshake size={14} /> Each little do-over has a private space to reflect,
+                make a plan, and mend it together. Open a sticker when you’re ready.
+              </p>
+            )}
             {visibleStickers.length ? (
               <div className="sticker-grid">
                 {visibleStickers.map((sticker, index) => (
@@ -768,7 +776,8 @@ export function LoveArcade({
           recipient={recipient}
           motion={preferences.motion}
           milestones={Math.floor(board.positiveCount / 3)}
-          onModalChange={setWorldOpen}
+          selection={worldOpen}
+          onSelect={setWorldOpen}
         />
 
         <LoveLetters
@@ -795,12 +804,14 @@ export function LoveArcade({
             </span>
           </div>
           <p className="section-description">
-            A new reason to celebrate, every three plus stickers. You’ve got this, angel.
+            Every three plus stickers unlock a new treasure for your room or companion. Higher
+            tiers, rarer little wonders. All yours to keep.
           </p>
           <div className="journey-track">
             {[0, 1, 2, 3].map((index) => {
               const ordinal = journeyPage * 4 + index + 1;
               const info = getMilestoneInfo(ordinal);
+              const reward = getTreasure(ordinal);
               const earned = board.milestones.find((item) => item.id === ordinal);
               const current = ordinal === nextOrdinal;
               return (
@@ -813,7 +824,7 @@ export function LoveArcade({
                       void celebrate();
                     } else
                       setToast(
-                        `${info.title} unlocks at ${ordinal * 3} positive stickers. Every little win gets you closer!`,
+                        `${reward.name} (${reward.rarity.name}) unlocks at ${ordinal * 3} positive stickers. Every little win gets you closer!`,
                       );
                   }}
                   aria-label={`${info.title}, ${ordinal * 3} positive stickers, ${earned ? "unlocked. Replay celebration" : "locked"}`}
@@ -828,6 +839,7 @@ export function LoveArcade({
                     {ordinal * 3} <Plus size={11} />
                   </span>
                   <strong>{info.title}</strong>
+                  <TreasureReward tier={ordinal} compact />
                   <span className="journey-status">
                     {earned
                       ? "YOU DID THAT!"
@@ -862,6 +874,15 @@ export function LoveArcade({
                 <ChevronRight size={18} />
               </button>
             </div>
+          </div>
+          <div className="journey-collection-link">
+            <button
+              className="button secondary small"
+              onClick={() => setWorldOpen({ page: "room", inventory: true })}
+            >
+              <Gift size={15} /> Open my treasure collection
+            </button>
+            <span>Sweet → Rare → Epic → Legendary → Mythic → Celestial</span>
           </div>
         </section>
 
@@ -1044,6 +1065,10 @@ export function LoveArcade({
           recipient={recipient}
           onClose={() => setSelectedSticker(null)}
           onChange={refreshKeepsakes}
+          onKeepsakes={() => {
+            setSelectedSticker(null);
+            setWorldOpen({ page: "room", inventory: true });
+          }}
         />
       )}
       {milestone && (
@@ -1052,6 +1077,10 @@ export function LoveArcade({
           name={board.name}
           onClose={() => setMilestone(null)}
           onReplay={() => void celebrate()}
+          onTreasure={() => {
+            setWorldOpen({ page: "room", initialTreasure: milestone.id, inventory: true });
+            setMilestone(null);
+          }}
         />
       )}
     </div>
@@ -1342,11 +1371,13 @@ function CelebrationDialog({
   name,
   onClose,
   onReplay,
+  onTreasure,
 }: {
   milestone: Milestone;
   name: string;
   onClose: () => void;
   onReplay: () => void;
+  onTreasure: () => void;
 }) {
   const info = getMilestoneInfo(milestone.id);
   return (
@@ -1373,6 +1404,13 @@ function CelebrationDialog({
         Take a tiny proud-of-yourself moment.
         <br />
         You deserve every bit of this sparkle. ♡
+      </div>
+      <div className="celebration-treasure">
+        <span className="eyebrow">A LITTLE TREASURE, JUST EARNED</span>
+        <TreasureReward tier={milestone.id} />
+        <button className="button secondary full-width" onClick={onTreasure}>
+          See my treasure <Gift size={16} />
+        </button>
       </div>
       <button className="button primary full-width" onClick={onClose}>
         Look at me go! <Heart size={17} />

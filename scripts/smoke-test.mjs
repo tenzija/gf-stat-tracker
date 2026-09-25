@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID, scryptSync } from "node:crypto";
 import { startTestMongo } from "../tests/mongo-test-server.mjs";
+import { MongoClient } from "mongodb";
 
 // This test boots the compiled app against its own database, never the gift's data.
 const mongo = await startTestMongo();
@@ -151,7 +152,63 @@ try {
   );
   if (process.argv.includes("--browser")) {
     const { checkKeepsakeBrowser } = await import("../tests/browser-keepsakes.mjs");
-    await checkKeepsakeBrowser({ origin, password });
+    await checkKeepsakeBrowser({
+      origin,
+      password,
+      seedJourney: async (tiers) => {
+        // High-tier rendering fixtures use only this harness's disposable loopback database.
+        const uri = mongo.getUri();
+        assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:/);
+        const client = new MongoClient(uri);
+        try {
+          await client.connect();
+          await client.withSession((session) =>
+            session.withTransaction(async () => {
+              const db = client.db("love_arcade_smoke");
+              const board = await db.collection("boards").findOne({ _id: "main" }, { session });
+              const stickers = [],
+                milestones = [],
+                createdAt = new Date().toISOString();
+              for (let positive = board.positiveCount + 1; positive <= tiers * 3; positive++) {
+                const id = randomUUID();
+                stickers.push({
+                  _id: id,
+                  id,
+                  kind: "plus",
+                  character: "kitty",
+                  note: `Browser fixture sparkle ${positive}`,
+                  createdAt,
+                  sequence: board.totalStickers + positive - board.positiveCount,
+                });
+                if (positive % 3 === 0)
+                  milestones.push({
+                    _id: positive / 3,
+                    id: positive / 3,
+                    positiveCount: positive,
+                    createdAt,
+                  });
+              }
+              if (stickers.length)
+                await db.collection("stickers").insertMany(stickers, { session });
+              if (milestones.length)
+                await db.collection("milestones").insertMany(milestones, { session });
+              await db.collection("boards").updateOne(
+                { _id: "main" },
+                {
+                  $set: {
+                    positiveCount: tiers * 3,
+                    totalStickers: board.totalStickers + stickers.length,
+                  },
+                },
+                { session },
+              );
+            }),
+          );
+        } finally {
+          await client.close();
+        }
+      },
+    });
   }
 } finally {
   server.kill();
