@@ -1,6 +1,14 @@
 import { MongoClient, MongoServerError, type ClientSession } from "mongodb";
 import { z } from "zod";
-import { characters, type Board, type Milestone, type Sticker } from "./types";
+import {
+  characters,
+  type Board,
+  type Milestone,
+  type Sticker,
+  type LetterPreview,
+  type MemoryPhoto,
+} from "./types";
+import { KeepsakeError } from "./keepsake-errors";
 
 export const defaultSettings = {
   name: "My Angel",
@@ -15,6 +23,7 @@ export type BoardDocument = {
   negativeCount: number;
   totalStickers: number;
   legacyImportHash?: string;
+  keepsakeVersion?: number;
 };
 export type StickerDocument = Sticker & { _id: string; sequence: number };
 export type MilestoneDocument = Milestone & { _id: number };
@@ -49,6 +58,9 @@ async function initialize(client: MongoClient, name: string) {
     store.milestones.createIndex({ positiveCount: 1 }, { unique: true }),
     store.sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     store.rateLimits.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    store.db.collection("photos").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    store.db.collection("letters").createIndex({ createdAt: -1, id: -1 }),
+    store.db.collection("replies").createIndex({ stickerId: 1, createdAt: 1, id: 1 }),
   ]);
   try {
     await store.boards.updateOne(
@@ -133,6 +145,11 @@ async function boardSnapshot(store: Store, session: ClientSession, limit: number
     .find({}, { session, projection: { _id: 0 } })
     .sort({ id: 1 })
     .toArray();
+  const letters = await store.db
+    .collection<LetterPreview>("letters")
+    .find({}, { session, projection: { _id: 0, body: 0, updatedAt: 0 } })
+    .sort({ createdAt: -1, id: -1 })
+    .toArray();
   return {
     name: settings.name,
     dedication: settings.dedication,
@@ -143,6 +160,7 @@ async function boardSnapshot(store: Store, session: ClientSession, limit: number
     stickers,
     milestones,
     hasMore: settings.totalStickers > stickers.length,
+    letters,
   };
 }
 
@@ -157,6 +175,7 @@ export const stickerSchema = z
     kind: z.enum(["plus", "minus"]),
     character: z.enum(characters),
     note: z.string().trim().min(1).max(180),
+    photoId: z.uuid().optional(),
   })
   .strict();
 
@@ -167,6 +186,19 @@ export async function addSticker(input: z.infer<typeof stickerSchema>) {
     const existing = await store.stickers.findOne({ _id: data.id }, { session });
     if (existing)
       return { board: await boardSnapshot(store, session, 60), milestone: null, duplicate: true };
+    let photo: MemoryPhoto | undefined;
+    if (data.photoId) {
+      const stored = await store.db
+        .collection<MemoryPhoto & { _id: string; stickerId?: string; expiresAt?: Date }>("photos")
+        .findOneAndUpdate(
+          { _id: data.photoId, stickerId: { $exists: false }, expiresAt: { $gt: new Date() } },
+          { $set: { stickerId: data.id }, $unset: { expiresAt: "" } },
+          { session, returnDocument: "after" },
+        );
+      if (!stored)
+        throw new KeepsakeError(409, "That photo is no longer available. Please choose it again.");
+      photo = { id: stored.id, width: stored.width, height: stored.height };
+    }
     // A shared counter serializes awards. On a write conflict, withTransaction
     // retries the whole operation, including this duplicate check.
     const counters = await store.boards.findOneAndUpdate(
@@ -183,7 +215,16 @@ export async function addSticker(input: z.infer<typeof stickerSchema>) {
     if (!counters) throw new Error("The board has not been initialized.");
     const createdAt = new Date().toISOString();
     await store.stickers.insertOne(
-      { ...data, _id: data.id, sequence: counters.totalStickers, createdAt },
+      {
+        id: data.id,
+        kind: data.kind,
+        character: data.character,
+        note: data.note,
+        ...(photo ? { photo } : {}),
+        _id: data.id,
+        sequence: counters.totalStickers,
+        createdAt,
+      },
       { session },
     );
     let milestone: Milestone | null = null;

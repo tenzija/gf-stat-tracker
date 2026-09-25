@@ -30,6 +30,24 @@ import { DELETE as logout, POST as login } from "../src/app/api/session/route";
 import { GET as exportBoard } from "../src/app/api/export/route";
 import { startTestMongo } from "./mongo-test-server.mjs";
 import { importSqlite } from "../scripts/lib/import-sqlite";
+import sharp from "sharp";
+import { ANGEL_COOKIE, createInvitation, hasAngelAccess, saveLetter } from "../src/lib/keepsakes";
+import { POST as createLetter } from "../src/app/api/letters/route";
+import {
+  GET as getLetter,
+  PATCH as editLetter,
+  DELETE as removeLetter,
+} from "../src/app/api/letters/[id]/route";
+import { POST as acceptInvitation } from "../src/app/api/recipient/route";
+import { POST as inviteAngel, DELETE as revokeAngel } from "../src/app/api/recipient/invite/route";
+import {
+  GET as getReplies,
+  POST as postReply,
+  DELETE as removeReply,
+} from "../src/app/api/replies/[id]/route";
+import { POST as uploadPhoto } from "../src/app/api/photos/route";
+import { GET as getPhoto } from "../src/app/api/photos/[id]/route";
+import { PATCH as attachPhoto } from "../src/app/api/stickers/[id]/photo/route";
 
 let server: Awaited<ReturnType<typeof startTestMongo>>;
 let store: Store;
@@ -57,6 +75,9 @@ beforeEach(async () => {
     store.milestones.deleteMany({}),
     store.sessions.deleteMany({}),
     store.rateLimits.deleteMany({}),
+    ...["letters", "photos", "replies", "invitations"].map((name) =>
+      store.db.collection(name).deleteMany({}),
+    ),
     store.boards.updateOne(
       { _id: "main" },
       {
@@ -313,7 +334,7 @@ test("exports require owner access and contain the complete history", async () =
     request("/api/export", "GET", undefined, await createSession()),
   );
   const data = await response.json();
-  assert.equal(data.version, 1);
+  assert.equal(data.version, 2);
   assert.equal(data.totalStickers, 1);
   assert.equal(data.stickers.length, 1);
 });
@@ -390,4 +411,373 @@ test("unavailable MongoDB returns a controlled 503, never an empty success or cr
     process.env.MONGODB_URI = uri;
     store = await database();
   }
+});
+
+const context = (id: string) => ({ params: Promise.resolve({ id }) });
+function angelRequest(path: string, method: string, body: unknown, token: string) {
+  const req = request(path, method, body);
+  req.cookies.set(ANGEL_COOKIE, token);
+  return req;
+}
+const letter = () => ({
+  id: randomUUID(),
+  title: "you need a little encouragement",
+  character: "melody" as const,
+  body: "My angel,\nyou make ordinary days feel magical. 💗",
+});
+
+test("owner creates, edits, and removes letters; summaries never preload their contents", async () => {
+  const token = await createSession();
+  const data = letter();
+  assert.equal((await createLetter(request("/api/letters", "POST", data))).status, 401);
+  assert.equal((await createLetter(request("/api/letters", "POST", data, token))).status, 201);
+  assert.equal((await createLetter(request("/api/letters", "POST", data, token))).status, 201);
+  const board = await readBoard();
+  assert.equal(board.letters.length, 1);
+  assert.equal("body" in board.letters[0], false);
+  assert.equal("_id" in board.letters[0], false);
+  const opened = await getLetter(request(`/api/letters/${data.id}`, "GET"), context(data.id));
+  assert.equal((await opened.json()).body, data.body);
+  assert.equal(
+    (
+      await editLetter(
+        request(
+          `/api/letters/${data.id}`,
+          "PATCH",
+          { ...data, body: "Still cheering you on." },
+          token,
+        ),
+        context(data.id),
+      )
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await createLetter(request("/api/letters", "POST", { ...letter(), body: " " }, token))).status,
+    400,
+  );
+  assert.equal(
+    (
+      await createLetter(
+        request("/api/letters", "POST", { ...letter(), body: "x".repeat(4001) }, token),
+      )
+    ).status,
+    400,
+  );
+  assert.equal(
+    (
+      await createLetter(
+        request("/api/letters", "POST", { ...letter(), body: "💗".repeat(2000) }, token),
+      )
+    ).status,
+    201,
+  );
+  assert.equal(
+    (
+      await removeLetter(
+        request(`/api/letters/${data.id}`, "DELETE", undefined, token),
+        context(data.id),
+      )
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await getLetter(request(`/api/letters/${data.id}`, "GET"), context(data.id))).status,
+    404,
+  );
+  assert.equal((await readBoard()).totalStickers, 0);
+});
+
+test("private invitations are hashed, scoped, revocable, and invalidated by owner password changes", async () => {
+  const ownerToken = await createSession();
+  assert.equal((await inviteAngel(request("/api/recipient/invite", "POST"))).status, 401);
+  const issued = await inviteAngel(request("/api/recipient/invite", "POST", undefined, ownerToken));
+  const { token } = await issued.json();
+  assert.equal(await hasAngelAccess(token), true);
+  assert.equal(
+    JSON.stringify(await store.db.collection("invitations").findOne({})).includes(token),
+    false,
+  );
+  assert.equal(
+    (
+      await acceptInvitation(
+        request("/api/recipient", "POST", { token }, undefined, "https://evil.example.com"),
+      )
+    ).status,
+    403,
+  );
+  const accepted = await acceptInvitation(request("/api/recipient", "POST", { token }));
+  assert.equal(accepted.status, 200);
+  assert.match(accepted.headers.get("set-cookie")!, /HttpOnly/i);
+  assert.match(accepted.headers.get("set-cookie")!, /SameSite=strict/i);
+  assert.equal(
+    (await postSticker(angelRequest("/api/stickers", "POST", sticker(), token))).status,
+    401,
+  );
+  assert.equal(
+    (await createLetter(angelRequest("/api/letters", "POST", letter(), token))).status,
+    401,
+  );
+  assert.equal(
+    (await patchBoard(angelRequest("/api/board", "PATCH", { name: "No", dedication: "No" }, token)))
+      .status,
+    401,
+  );
+  assert.equal(
+    (await exportBoard(angelRequest("/api/export", "GET", undefined, token))).status,
+    401,
+  );
+  const replacement = await createInvitation();
+  assert.equal(await hasAngelAccess(token), false);
+  assert.equal(await hasAngelAccess(replacement), true);
+  process.env.OWNER_PASSWORD_HASH = "changed";
+  assert.equal(await hasAngelAccess(replacement), false);
+  process.env.OWNER_PASSWORD_HASH = passwordHash;
+  assert.equal(
+    (await revokeAngel(request("/api/recipient/invite", "DELETE", undefined, ownerToken))).status,
+    200,
+  );
+  assert.equal(await hasAngelAccess(replacement), false);
+});
+
+test("expired invitations are rejected even without TTL cleanup", async () => {
+  const token = await createInvitation();
+  await store.db.collection("invitations").updateOne({}, { $set: { expiresAt: new Date(0) } });
+  assert.equal(await hasAngelAccess(token), false);
+  assert.equal((await acceptInvitation(request("/api/recipient", "POST", { token }))).status, 401);
+});
+
+test("only invited girlfriend can react; replies are private and cannot impersonate the owner", async () => {
+  const entry = sticker();
+  await addSticker(entry);
+  const ownerToken = await createSession();
+  const token = await createInvitation();
+  const path = `/api/replies/${entry.id}`;
+  assert.equal((await getReplies(request(path, "GET"), context(entry.id))).status, 401);
+  assert.equal(
+    (
+      await postReply(
+        request(path, "POST", { action: "react", reaction: "love" }),
+        context(entry.id),
+      )
+    ).status,
+    401,
+  );
+  assert.equal(
+    (
+      await postReply(
+        request(path, "POST", { action: "react", reaction: "love" }, ownerToken),
+        context(entry.id),
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await postReply(
+        angelRequest(path, "POST", { action: "react", reaction: "love" }, token),
+        context(entry.id),
+      )
+    ).status,
+    200,
+  );
+  const id = randomUUID();
+  const payload = { action: "reply", id, text: "This made my day!" };
+  assert.equal(
+    (
+      await postReply(
+        angelRequest(path, "POST", { ...payload, from: "owner" }, token),
+        context(entry.id),
+      )
+    ).status,
+    400,
+  );
+  await postReply(angelRequest(path, "POST", payload, token), context(entry.id));
+  await postReply(angelRequest(path, "POST", payload, token), context(entry.id));
+  const replyData = await (
+    await getReplies(request(path, "GET", undefined, ownerToken), context(entry.id))
+  ).json();
+  assert.equal(replyData.replies.length, 1);
+  assert.equal(replyData.replies[0].from, "angel");
+  assert.equal(replyData.reaction, "love");
+  const ownerReply = { action: "reply", id: randomUUID(), text: "Love you." };
+  await postReply(request(path, "POST", ownerReply, ownerToken), context(entry.id));
+  assert.equal(
+    (
+      await removeReply(
+        angelRequest(path, "DELETE", { replyId: ownerReply.id }, token),
+        context(entry.id),
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await removeReply(angelRequest(path, "DELETE", { replyId: id }, token), context(entry.id)))
+      .status,
+    200,
+  );
+  const cleared = await postReply(
+    angelRequest(path, "POST", { action: "react", reaction: null }, token),
+    context(entry.id),
+  );
+  assert.equal((await cleared.json()).reaction, null);
+  const board = await readBoard();
+  assert.equal(board.totalStickers, 1);
+  assert.equal(board.positiveCount, 1);
+  assert.equal(board.stickers[0].replyCount, 1);
+  assert.equal(board.milestones.length, 0);
+  assert.equal(JSON.stringify(board).includes("Love you."), false);
+});
+
+test("simultaneous duplicate replies are stored and counted exactly once", async () => {
+  const entry = sticker();
+  await addSticker(entry);
+  const token = await createInvitation();
+  const path = `/api/replies/${entry.id}`;
+  const payload = { action: "reply", id: randomUUID(), text: "One little reply." };
+  const results = await Promise.all(
+    Array.from({ length: 6 }, () =>
+      postReply(angelRequest(path, "POST", payload, token), context(entry.id)),
+    ),
+  );
+  assert.ok(results.every((response) => response.status === 200));
+  assert.equal((await readBoard()).stickers[0].replyCount, 1);
+  assert.equal(await store.db.collection("replies").countDocuments({}), 1);
+});
+
+async function photoFixture(token?: string, id = randomUUID()) {
+  const input = await sharp({
+    create: { width: 2400, height: 1200, channels: 3, background: "#efadcc" },
+  })
+    .withMetadata({ orientation: 6 })
+    .jpeg()
+    .toBuffer();
+  const req = new NextRequest("https://angel.example.com/api/photos", {
+    method: "POST",
+    body: new Uint8Array(input),
+    headers: {
+      Origin: "https://angel.example.com",
+      "Content-Type": "image/jpeg",
+      "X-Photo-Id": id,
+      ...(token ? { Cookie: `${SESSION_COOKIE}=${token}` } : {}),
+    },
+  });
+  return { id, response: await uploadPhoto(req) };
+}
+
+test("photos are owner-only, decoded, resized, stripped of EXIF, and hidden until attached", async () => {
+  assert.equal((await photoFixture()).response.status, 401);
+  const token = await createSession();
+  const { id, response } = await photoFixture(token);
+  assert.equal(response.status, 201);
+  const photo = await response.json();
+  assert.equal(photo.width, 800);
+  assert.equal(photo.height, 1600);
+  assert.equal((await getPhoto(request(`/api/photos/${id}`, "GET"), context(id))).status, 404);
+  const preview = await getPhoto(
+    request(`/api/photos/${id}`, "GET", undefined, token),
+    context(id),
+  );
+  assert.equal(preview.status, 200);
+  const metadata = await sharp(Buffer.from(await preview.arrayBuffer())).metadata();
+  assert.equal(metadata.format, "webp");
+  assert.equal(metadata.exif, undefined);
+  const entry = sticker();
+  await addSticker({ ...entry, photoId: id });
+  assert.deepEqual((await readBoard()).stickers[0].photo, photo);
+  assert.equal((await getPhoto(request(`/api/photos/${id}`, "GET"), context(id))).status, 200);
+  const stored = await store.db.collection("photos").findOne({ id });
+  assert.equal(stored?.stickerId, entry.id);
+  assert.equal(stored?.expiresAt, undefined);
+  assert.equal("data" in (await readBoard()).stickers[0].photo!, false);
+  const second = sticker();
+  await assert.rejects(addSticker({ ...second, photoId: id }), /no longer available/);
+  assert.equal((await readBoard()).totalStickers, 1);
+});
+
+test("photo replacement and removal preserve scores, clear old files, and retry safely", async () => {
+  const token = await createSession();
+  const first = await photoFixture(token);
+  const second = await photoFixture(token);
+  const entry = sticker();
+  await addSticker({ ...entry, photoId: first.id });
+  const path = `/api/stickers/${entry.id}/photo`;
+  assert.equal(
+    (await attachPhoto(request(path, "PATCH", { photoId: second.id }), context(entry.id))).status,
+    401,
+  );
+  for (let attempt = 0; attempt < 2; attempt++)
+    assert.equal(
+      (await attachPhoto(request(path, "PATCH", { photoId: second.id }, token), context(entry.id)))
+        .status,
+      200,
+    );
+  assert.equal(
+    (await getPhoto(request(`/api/photos/${first.id}`, "GET", undefined, token), context(first.id)))
+      .status,
+    404,
+  );
+  assert.equal(
+    (await attachPhoto(request(path, "PATCH", { photoId: null }, token), context(entry.id))).status,
+    200,
+  );
+  assert.equal(await store.db.collection("photos").countDocuments({}), 0);
+  assert.equal((await readBoard()).score, 1);
+  assert.equal((await readBoard()).stickers[0].photo, undefined);
+});
+
+test("upload rejects disguised SVGs, oversized streams, and cross-origin uploads", async () => {
+  const token = await createSession();
+  const headers = {
+    Origin: "https://angel.example.com",
+    "Content-Type": "image/png",
+    "X-Photo-Id": randomUUID(),
+    Cookie: `${SESSION_COOKIE}=${token}`,
+  };
+  const requestPhoto = (body: Uint8Array | string, customHeaders = headers) =>
+    new NextRequest("https://angel.example.com/api/photos", {
+      method: "POST",
+      headers: customHeaders,
+      body: typeof body === "string" ? body : new Uint8Array(body),
+    });
+  assert.equal(
+    (
+      await uploadPhoto(
+        requestPhoto('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'),
+      )
+    ).status,
+    400,
+  );
+  assert.equal((await uploadPhoto(requestPhoto(new Uint8Array(3_000_001)))).status, 413);
+  assert.equal(
+    (await uploadPhoto(requestPhoto("x", { ...headers, Origin: "https://evil.example.com" })))
+      .status,
+    403,
+  );
+  assert.equal(await store.db.collection("photos").countDocuments({}), 0);
+});
+
+test("keepsake exports include full letters and replies but never invitation credentials", async () => {
+  const token = await createInvitation();
+  const ownerToken = await createSession();
+  const data = letter();
+  await saveLetter(data, true);
+  const entry = sticker();
+  await addSticker(entry);
+  await postReply(
+    angelRequest(
+      `/api/replies/${entry.id}`,
+      "POST",
+      { action: "reply", id: randomUUID(), text: "Our little memory." },
+      token,
+    ),
+    context(entry.id),
+  );
+  const result = await (
+    await exportBoard(request("/api/export", "GET", undefined, ownerToken))
+  ).json();
+  assert.equal(result.letters[0].body, data.body);
+  assert.equal(result.replies[0].text, "Our little memory.");
+  assert.equal(JSON.stringify(result).includes(token), false);
+  assert.equal(JSON.stringify(result).includes("credentialFingerprint"), false);
 });
