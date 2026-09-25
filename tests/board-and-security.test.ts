@@ -61,6 +61,9 @@ import {
   readWishes,
 } from "../src/lib/world-store";
 import { defaultRoom, layoutProblem } from "../src/lib/world";
+import { getTreasure, canEquipTreasure, emptyTreasures } from "../src/lib/treasures";
+import { changeRepair, readRepair } from "../src/lib/repair-store";
+import { GET as getRepair, PATCH as patchRepair } from "../src/app/api/repairs/[id]/route";
 
 let server: Awaited<ReturnType<typeof startTestMongo>>;
 let store: Store;
@@ -88,14 +91,14 @@ beforeEach(async () => {
     store.milestones.deleteMany({}),
     store.sessions.deleteMany({}),
     store.rateLimits.deleteMany({}),
-    ...["letters", "photos", "replies", "invitations", "rooms", "wishes"].map((name) =>
+    ...["letters", "photos", "replies", "invitations", "rooms", "wishes", "repairs"].map((name) =>
       store.db.collection(name).deleteMany({}),
     ),
     store.boards.updateOne(
       { _id: "main" },
       {
         $set: { ...defaultSettings, positiveCount: 0, negativeCount: 0, totalStickers: 0 },
-        $unset: { legacyImportHash: "" },
+        $unset: { legacyImportHash: "", mendedCount: "" },
       },
     ),
   ]);
@@ -133,6 +136,35 @@ test("an empty board has real zero scores and no fabricated memories", async () 
   assert.equal(board.score, 0);
   assert.deepEqual(board.milestones, []);
   assert.deepEqual(board.stickers, []);
+});
+
+test("large sparkle journeys load older sticker pages and all milestones across cursor batches", async () => {
+  const createdAt = new Date().toISOString();
+  const stickers = Array.from({ length: 330 }, (_, index) => {
+    const entry = sticker();
+    return { ...entry, _id: entry.id, sequence: index + 1, createdAt };
+  });
+  await store.stickers.insertMany(stickers);
+  await store.milestones.insertMany(
+    Array.from({ length: 110 }, (_, index) => ({
+      _id: index + 1,
+      id: index + 1,
+      positiveCount: (index + 1) * 3,
+      createdAt,
+    })),
+  );
+  await store.boards.updateOne(
+    { _id: "main" },
+    { $set: { positiveCount: 330, totalStickers: 330 } },
+  );
+  const page = await readBoard(120);
+  assert.equal(page.stickers.length, 120);
+  assert.equal(page.stickers.at(-1)?.id, stickers[210].id);
+  assert.equal(page.milestones.length, 110);
+  assert.equal(page.hasMore, true);
+  const complete = await readBoard(1000);
+  assert.equal(complete.stickers.length, 330);
+  assert.equal(complete.hasMore, false);
 });
 
 test("the third positive sticker unlocks a milestone independently of minus stickers", async () => {
@@ -347,7 +379,7 @@ test("exports require owner access and contain the complete history", async () =
     request("/api/export", "GET", undefined, await createSession()),
   );
   const data = await response.json();
-  assert.equal(data.version, 3);
+  assert.equal(data.version, 4);
   assert.equal(data.totalStickers, 1);
   assert.equal(data.stickers.length, 1);
 });
@@ -1084,8 +1116,267 @@ test("owner exports include room progress and private wishes without invitation 
   const result = await (
     await exportBoard(request("/api/export", "GET", undefined, await createSession()))
   ).json();
-  assert.equal(result.version, 3);
+  assert.equal(result.version, 4);
   assert.equal(result.room.visits, 1);
   assert.equal(result.wishes[0].text, "Our private wish");
   assert.equal(JSON.stringify(result).includes(token), false);
+});
+
+test("every sparkle tier has a stable unique collectible and rarity never goes backwards", () => {
+  const names = new Set<string>();
+  let rank = -1;
+  for (let tier = 1; tier <= 5000; tier++) {
+    const reward = getTreasure(tier);
+    assert.equal(reward.positiveCount, tier * 3);
+    assert.equal(names.has(reward.name), false);
+    names.add(reward.name);
+    assert.ok(reward.rarity.rank >= rank);
+    rank = reward.rarity.rank;
+    assert.ok(reward.slot === "room" || reward.slot === "companion");
+    assert.deepEqual(reward, getTreasure(tier));
+  }
+  assert.equal(getTreasure(4).rarity.name, "Rare");
+  assert.equal(getTreasure(8).rarity.name, "Epic");
+  assert.equal(getTreasure(12).rarity.name, "Legendary");
+  assert.equal(getTreasure(20).rarity.name, "Mythic");
+  assert.equal(getTreasure(40).rarity.name, "Celestial");
+  assert.ok(getTreasure(21).edition > 1);
+  assert.throws(() => getTreasure(0));
+  assert.throws(() => getTreasure(1.5));
+  assert.throws(() => getTreasure(Number.MAX_SAFE_INTEGER));
+  assert.equal(canEquipTreasure(2, "room", 99), false);
+});
+
+test("historical room saves normalize new slots without resetting a decorated room", async () => {
+  const legacy = structuredClone(defaultRoom) as Partial<typeof defaultRoom>;
+  delete legacy.treasures;
+  const layout = { ...defaultRoom.layout } as Partial<typeof defaultRoom.layout>;
+  delete layout.treasure;
+  const config = { ...legacy, palette: "lilac", layout };
+  await store.db
+    .collection<{ _id: string }>("rooms")
+    .insertOne({ _id: "main", ...{ config, revision: 7, visits: 4, lastVisit: "2026-01-02" } });
+  const room = await readRoom();
+  assert.equal(room.config.palette, "lilac");
+  assert.equal(room.visits, 4);
+  assert.equal(room.revision, 7);
+  assert.deepEqual(room.config.treasures, emptyTreasures);
+  assert.deepEqual(room.config.layout.treasure, defaultRoom.layout.treasure);
+  assert.equal((await saveRoom({ revision: 7, config: room.config })).revision, 8);
+});
+
+test("earned collectibles equip without claiming, enforce slots and survive minus stickers", async () => {
+  const config = structuredClone(defaultRoom);
+  config.treasures.room = 1;
+  await assert.rejects(saveRoom({ revision: 0, config }), { status: 403 });
+  for (let i = 0; i < 6; i++) await addSticker(sticker());
+  for (let i = 0; i < 7; i++) await addSticker(sticker("minus"));
+  config.treasures.companion = 2;
+  const room = await saveRoom({ revision: 0, config });
+  assert.deepEqual(room.config.treasures, {
+    room: 1,
+    companion: 2,
+    repairRoom: false,
+    repairCompanion: false,
+  });
+  config.treasures.room = 2;
+  await assert.rejects(saveRoom({ revision: 1, config }), { status: 403 });
+  config.treasures.room = 3;
+  await assert.rejects(saveRoom({ revision: 1, config }), { status: 403 });
+  config.treasures.room = 1;
+  config.treasures.repairRoom = true;
+  await assert.rejects(saveRoom({ revision: 1, config }), { status: 403 });
+  assert.equal((await readBoard()).score, -1);
+});
+
+test("an equipped treasure stand respects furniture collisions; an empty stand reserves no floor space", async () => {
+  const config = structuredClone(defaultRoom);
+  config.layout.treasure = { ...config.layout.seat };
+  assert.equal(layoutProblem(config.layout), null);
+  assert.notEqual(layoutProblem(config.layout, true), null);
+  await saveRoom({ revision: 0, config });
+  await store.boards.updateOne({ _id: "main" }, { $set: { positiveCount: 3 } });
+  config.treasures.room = 1;
+  await assert.rejects(saveRoom({ revision: 1, config }), { status: 400 });
+});
+
+const reflection = (revision = 0) => ({
+  action: "submit" as const,
+  revision,
+  approach: "talk" as const,
+  reflection: "I want us to understand each other.",
+  plan: "Let’s make time for a quiet conversation.",
+});
+
+test("repair quests are private, require minus stickers, and use the invitation/owner roles", async () => {
+  const minus = sticker("minus"),
+    plus = sticker();
+  await addSticker(minus);
+  await addSticker(plus);
+  const angel = await createInvitation(),
+    owner = await createSession(),
+    path = `/api/repairs/${minus.id}`;
+  assert.equal((await getRepair(request(path, "GET"), context(minus.id))).status, 401);
+  assert.equal(
+    (await patchRepair(request(path, "PATCH", reflection()), context(minus.id))).status,
+    401,
+  );
+  assert.equal(
+    (await patchRepair(request(path, "PATCH", reflection(), owner), context(minus.id))).status,
+    403,
+  );
+  assert.equal(
+    (
+      await patchRepair(
+        angelRequest(`/api/repairs/${plus.id}`, "PATCH", reflection(), angel),
+        context(plus.id),
+      )
+    ).status,
+    404,
+  );
+  assert.equal(
+    (
+      await getRepair(
+        angelRequest(`/api/repairs/${randomUUID()}`, "GET", undefined, angel),
+        context(randomUUID()),
+      )
+    ).status,
+    404,
+  );
+  assert.equal(
+    (await patchRepair(angelRequest(path, "PATCH", reflection(), angel), context(minus.id))).status,
+    200,
+  );
+  assert.equal(
+    (
+      await patchRepair(
+        angelRequest(path, "PATCH", { action: "acknowledge", revision: 1, note: "Forged" }, angel),
+        context(minus.id),
+      )
+    ).status,
+    403,
+  );
+  const response = await getRepair(request(path, "GET", undefined, owner), context(minus.id));
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.equal((await response.json()).quest.reflection, reflection().reflection);
+  assert.equal(JSON.stringify(await readBoard()).includes(reflection().reflection), false);
+  assert.equal(JSON.stringify(await readRoom()).includes(reflection().reflection), false);
+  await revokeAngel(request("/api/recipient/invite", "DELETE", undefined, owner));
+  assert.equal(
+    (await getRepair(angelRequest(path, "GET", undefined, angel), context(minus.id))).status,
+    401,
+  );
+});
+
+test("simultaneous reflection retries and acknowledgements record one mended story", async () => {
+  const entry = sticker("minus");
+  await addSticker(entry);
+  await Promise.all(Array.from({ length: 5 }, () => changeRepair(entry.id, reflection(), "angel")));
+  assert.equal((await readRepair(entry.id)).quest?.revision, 1);
+  const input = {
+    action: "acknowledge" as const,
+    revision: 1,
+    note: "Thank you for making space for us.",
+  };
+  const results = await Promise.all(
+    Array.from({ length: 5 }, () => changeRepair(entry.id, input, "owner")),
+  );
+  assert.equal(results.filter((r) => !r.duplicate).length, 1);
+  assert.equal((await readRoom(true)).mendedCount, 1);
+  assert.equal((await readRepair(entry.id)).quest?.revision, 2);
+  assert.equal(await store.db.collection("repairs").countDocuments(), 1);
+  const board = await readBoard();
+  assert.equal(board.score, -1);
+  assert.equal(board.negativeCount, 1);
+  assert.equal(board.positiveCount, 0);
+  assert.equal(board.milestones.length, 0);
+  const config = structuredClone(defaultRoom);
+  config.treasures.repairRoom = true;
+  config.treasures.repairCompanion = true;
+  assert.equal((await saveRoom({ revision: 0, config })).config.treasures.repairRoom, true);
+  assert.equal("mendedCount" in (await readRoom()), false);
+  assert.equal("mendedCount" in (await (await getRoom()).json()).room, false);
+});
+
+test("repair editing uses revision conflicts and finished stories cannot be silently rewritten", async () => {
+  const entry = sticker("minus");
+  await addSticker(entry);
+  await changeRepair(entry.id, reflection(), "angel");
+  const results = await Promise.allSettled(
+    ["First next step", "Different next step"].map((plan) =>
+      changeRepair(entry.id, { ...reflection(1), plan }, "angel"),
+    ),
+  );
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  await assert.rejects(
+    changeRepair(entry.id, { action: "acknowledge", revision: 1, note: "Old reflection" }, "owner"),
+    { status: 409 },
+  );
+  await changeRepair(
+    entry.id,
+    { action: "acknowledge", revision: 2, note: "Thanks for sharing this." },
+    "owner",
+  );
+  await assert.rejects(changeRepair(entry.id, reflection(3), "angel"), { status: 409 });
+  await assert.rejects(
+    changeRepair(entry.id, { action: "acknowledge", revision: 3, note: "Overwrite" }, "owner"),
+    { status: 409 },
+  );
+  assert.equal((await readRepair(entry.id)).quest?.ownerNote, "Thanks for sharing this.");
+});
+
+test("repair payloads reject blank, oversized, injected and cross-origin submissions", async () => {
+  const entry = sticker("minus");
+  await addSticker(entry);
+  const token = await createInvitation(),
+    path = `/api/repairs/${entry.id}`;
+  for (const input of [
+    { ...reflection(), reflection: " ", plan: " " },
+    { ...reflection(), reflection: "a".repeat(601) },
+    { ...reflection(), plan: "a".repeat(281) },
+    { ...reflection(), status: "mended" },
+    { ...reflection(), mendedCount: 999 },
+  ]) {
+    assert.equal(
+      (await patchRepair(angelRequest(path, "PATCH", input, token), context(entry.id))).status,
+      400,
+    );
+  }
+  const forged = request(path, "PATCH", reflection(), undefined, "https://other.example");
+  forged.cookies.set(ANGEL_COOKIE, token);
+  assert.equal((await patchRepair(forged, context(entry.id))).status, 403);
+  assert.equal((await readRepair(entry.id)).quest, null);
+  const onlyPlan = { ...reflection(), reflection: "", plan: "Can we talk this through?" };
+  assert.equal(
+    (await patchRepair(angelRequest(path, "PATCH", onlyPlan, token), context(entry.id))).status,
+    200,
+  );
+});
+
+test("repair exports include private history; more repairs do not mint positive tier rewards", async () => {
+  for (let i = 0; i < 2; i++) {
+    const entry = sticker("minus");
+    await addSticker(entry);
+    await changeRepair(entry.id, reflection(), "angel");
+    await changeRepair(
+      entry.id,
+      { action: "acknowledge", revision: 1, note: "We’re growing together." },
+      "owner",
+    );
+  }
+  const owner = await createSession();
+  const data = await (await exportBoard(request("/api/export", "GET", undefined, owner))).json();
+  assert.equal(data.version, 4);
+  assert.equal(data.repairs.length, 2);
+  assert.equal(data.room.mendedCount, 2);
+  assert.equal(data.room.milestones, 0);
+  const angel = await createInvitation();
+  assert.equal(
+    (await (await getRoom(angelRequest("/api/room", "GET", undefined, angel))).json()).room
+      .mendedCount,
+    2,
+  );
+  const config = structuredClone(defaultRoom);
+  config.treasures.companion = 2;
+  await assert.rejects(saveRoom({ revision: 0, config }), { status: 403 });
 });

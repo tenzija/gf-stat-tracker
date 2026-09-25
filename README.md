@@ -37,9 +37,9 @@ No new environment variables or external storage service are needed. Deploy this
 2. **Invite her:** open **Personalize → Her own little key → Create a fresh invitation**, confirm, and privately send her the generated link. Opening it unlocks reactions, replies, decorating, daily hellos, and the private wish jar on that browser without your owner password. The token travels in the URL fragment, is immediately removed from the address bar, and is stored in an HttpOnly cookie; only its hash is stored in MongoDB. The invitation lasts up to a year. Creating another link, revoking access, or changing the owner password invalidates previous invitations/devices. She can use **Lock my personal access** on a shared device.
 3. **React and chat:** she opens a sticker, picks a reaction, or writes a reply of up to 500 characters. Tapping the selected reaction removes it. You can reply in Owner mode. She can remove her own replies; you can remove either person's replies. Each moment supports up to 100 replies. Conversations refresh while open and never change scores or milestones.
 4. **Add a photo:** select an optional JPG, PNG, or WebP image when adding a sticker. For older stickers, open the moment in Owner mode and choose **Add a photo** or **Change photo**. Save the change; removing/replacing a photo never removes its sticker or changes the score. The **Photo memories** filter shows photos among the currently loaded stickers; use **More little moments** to include older entries.
-5. **Keep a backup:** the JSON keepsake export includes full letters, reactions, replies, room customization, daily hello progress, and private wishes (format version 3). Photo bytes are separate: use **Download photo** in each moment, and enable Atlas backups for the full database.
+5. **Keep a backup:** the JSON keepsake export includes full letters, reactions, replies, room customization/equipment, daily hello progress, private wishes, and private repair histories (format version 4). Photo bytes are separate: use **Download photo** in each moment, and enable Atlas backups for the full database.
 
-The board, letters, published photos, reaction summaries, and bedroom remain readable by anyone with the board URL. Reply text and wishes require owner or invitation access. An invitation permits reactions, replies, decorating, daily hellos, and wish creation/editing; it never grants permission to award stickers, edit letters/settings, upload photos, export the board, or plan/fulfill wishes.
+The board, letters, published photos, reaction summaries, and bedroom remain readable by anyone with the board URL. Reply text, wishes, and repair reflections require owner or invitation access. An invitation permits reactions, replies, decorating, daily hellos, wish creation/editing, and repair reflections; it never grants permission to award stickers, edit letters/settings, upload photos, export the board, plan/fulfill wishes, or acknowledge repairs.
 
 Photos are prepared in the browser and validated/re-encoded on the server. Input files can be up to 20 MB in the picker; uploads are capped at 3 MB, resized to at most 1,600 pixels on the longest side, and stored as WebP (at most 1.5 MB per photo). EXIF/location data is removed. HEIC and animated formats are not supported; export those as a still JPG first. Unattached uploads are owner-only and expire after 24 hours; attached images are retained. Replacing/removing an attached image deletes the old file. Photo storage counts toward your Atlas storage allowance.
 
@@ -67,6 +67,31 @@ Open **Her world** in the navigation, or scroll to **Your cozy little corner**. 
 | 8                  | Moonlight wall decorations                                                                                  |
 
 The 3D code loads only when opening the bedroom. Geometry is batched by material, rendering pauses offscreen/in background tabs, and GPU resources are released on close. Mobile touch controls, keyboard decoration controls, reduced motion, and the app's motion setting are supported. If WebGL2 is unavailable or a context is lost, a simple fallback keeps all customization and save controls usable. The room renders procedurally with no external model/CDN requests. Public visitors can look around but cannot save, claim gifts, or see wishes.
+
+## Sparkle treasures and little repair quests
+
+Every **Your sparkle journey** tier unlocks one exact, permanent collectible at three more positive stickers. The journey shows its name, rarity, and destination; replay a milestone and choose **See my treasure**, or use **Open my treasure collection**. All existing positive progress counts automatically. There is no claim deadline, random drop chance, or currency to spend.
+
+| Journey tiers | Positive stickers | Rarity    |
+| ------------- | ----------------- | --------- |
+| 1–3           | 3–9               | Sweet     |
+| 4–7           | 12–21             | Rare      |
+| 8–11          | 24–33             | Epic      |
+| 12–19         | 36–57             | Legendary |
+| 20–39         | 60–117            | Mythic    |
+| 40+           | 120+              | Celestial |
+
+The first twenty tiers alternate ten room models and ten companion models: strawberry lanterns, gardens, moon music boxes, fountains, hologram hearts, castles, crystal trees, star portals, galaxy globes and palaces; capes, star spectacles, fairy/butterfly/seraph wings, tiaras, star orbits, halos and an angel aura. Higher rarity adds finer gold details, crystals, floating gems and constellations. Later tiers continue with numbered, engraved color editions of these models; rarity never resets between editions. Each tier has its own stable reward, with no finite end to the collection within supported integer limits.
+
+In the bedroom, open **Treasure collection**, choose an earned item, then **Save my room**. One tier collectible can be equipped for the room and one for the companion. Companion treasures layer with ordinary accessories. Room collectibles have a movable **Treasure stand** under **Arrange your room**. You can remove/swap equipped items without losing ownership. The server checks the earned tier, destination slot, and furniture placement on every save; existing saved rooms are upgraded automatically without resetting their customization.
+
+Minus stickers now offer an **optional private repair quest**:
+
+1. She opens **Do-overs → a minus sticker**, chooses a heart-to-heart, thoughtful gesture, or fresh approach, then shares a reflection (up to 600 characters), a next step (up to 280), or both through her invitation. She can update it while it is awaiting acknowledgement. There is no deadline.
+2. In Owner mode, open that sticker, read her reflection, add a kind note, and choose **Acknowledge & mend**. Only the owner can acknowledge, and only after she has submitted a reflection or plan. The completed story is kept as an immutable private keepsake. Drafts have close protection; concurrent edits ask you to reload rather than overwrite another device.
+3. The first acknowledged repair unlocks a **mended-heart shelf ornament and companion charm** in Treasure collection. Equip either or both and save. The heart has little gold seams. More repairs keep more private stories, but do not create rarer items or a competing score.
+
+Original minus stickers, notes, scores, positive progress, and earned treasures are preserved. Repair text and acknowledgement notes are never added to public board or room responses. The number of mended stories is only included in authenticated room responses and owner exports; equipped ornaments remain visible with the public bedroom. Existing invitations work unchanged. No new environment variables or manual database migration are required; the `repairs` collection/index is created automatically. Replica-set transactions and revision checks prevent duplicate submissions/acknowledgements and duplicate mended counts.
 
 ## Production hosting
 
@@ -116,7 +141,7 @@ npm run build
 
 After building, `npm run test:smoke` boots the compiled app on port 3100 with its own local MongoDB replica set and checks the actual HTTP login, sticker, milestone, metadata, asset, export, and logout flows.
 
-`npm run test:browser` additionally runs headless Playwright checks for owner login, letter creation/reading/editing, real photo uploads, invitations, reactions, replies, persistence, and revocation at desktop, 390px, and 320px mobile widths. It also checks a rendered WebGL room, saved avatar/companion/setup, furniture movement, daily gifts, private wish planning/fulfillment, unsaved-change protection, and saving without WebGL. It checks horizontal overflow and browser errors and saves screenshots in ignored `test-results/screenshots`. On Windows it uses installed Microsoft Edge; on other systems install Chromium first with `npx playwright install chromium`. These tests also use the disposable test database, never your live board.
+`npm run test:browser` additionally runs headless Playwright checks for owner login, letter creation/reading/editing, real photo uploads, invitations, reactions, replies, persistence, and revocation at desktop, 390px, and 320px mobile widths. It also checks a rendered WebGL room, saved avatar/companion/setup, furniture movement, daily gifts, private wish planning/fulfillment, unsaved-change protection, and saving without WebGL. Treasure checks render all twenty models and higher-tier editions, replay reward reveals, save equipment across devices, and exercise private repair submission, acknowledgement and mended-heart equipment. High-tier fixtures are inserted only into the harness's disposable loopback database. It checks horizontal overflow and browser errors and saves screenshots in ignored `test-results/screenshots`. On Windows it uses installed Microsoft Edge; on other systems install Chromium first with `npx playwright install chromium`. These tests also use the disposable test database, never your live board.
 
 Tests start a real, isolated MongoDB replica set bound to loopback and override any inherited MongoDB credentials. They never use your Atlas cluster. The first run downloads a MongoDB server binary into ignored `test-results/mongodb-binaries`; later runs reuse it. Replica-set data is temporary and removed when the test server stops.
 

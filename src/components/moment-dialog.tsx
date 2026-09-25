@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Camera, Heart, LockKeyhole, MessageCircleHeart, Send, Trash2 } from "lucide-react";
 import { Dialog } from "./dialog";
 import { PhotoPicker } from "./photo-picker";
+import { RepairQuest } from "./repair-quest";
 import { api } from "@/lib/client-api";
 import {
   characterInfo,
@@ -21,18 +22,27 @@ export function MomentDialog({
   recipient,
   onClose,
   onChange,
+  onKeepsakes,
 }: {
   sticker: Sticker;
   owner: boolean;
   recipient: boolean;
   onClose: () => void;
   onChange: () => Promise<void>;
+  onKeepsakes: () => void;
 }) {
   const [editPhoto, setEditPhoto] = useState(false);
   const [photo, setPhoto] = useState<MemoryPhoto | null>(sticker.photo || null);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [repairState, setRepairState] = useState({ busy: false, dirty: false });
+  const [confirmClose, setConfirmClose] = useState(false);
+  function close() {
+    if (saving || uploading || repairState.busy) return;
+    if (repairState.dirty) setConfirmClose(true);
+    else onClose();
+  }
   async function savePhoto() {
     setSaving(true);
     setError("");
@@ -47,13 +57,7 @@ export function MomentDialog({
     }
   }
   return (
-    <Dialog
-      title="Your little moment"
-      onClose={() => {
-        if (!saving && !uploading) onClose();
-      }}
-      className="sticker-detail memory-dialog"
-    >
+    <Dialog title="Your little moment" onClose={close} className="sticker-detail memory-dialog">
       <div className="eyebrow">
         {sticker.kind === "plus" ? "A SWEET LITTLE WIN" : "A LITTLE DO-OVER"}
       </div>
@@ -154,14 +158,37 @@ export function MomentDialog({
           )}
         </div>
       )}
+      {sticker.kind === "minus" && (
+        <RepairQuest
+          stickerId={sticker.id}
+          owner={owner}
+          recipient={recipient}
+          onState={setRepairState}
+          onKeepsakes={onKeepsakes}
+        />
+      )}
       <Conversation sticker={sticker} owner={owner} recipient={recipient} onChange={onChange} />
       <button
         className="button secondary full-width"
-        disabled={saving || uploading}
-        onClick={onClose}
+        disabled={saving || uploading || repairState.busy}
+        onClick={close}
       >
         Back to my sticker book <Heart size={16} />
       </button>
+      {confirmClose && (
+        <div className="room-discard" role="alert">
+          <strong>Your reflection has unsaved thoughts</strong>
+          <p>Keep writing, or leave without saving the draft.</p>
+          <div className="world-buttons">
+            <button className="button primary small" onClick={() => setConfirmClose(false)}>
+              Keep writing
+            </button>
+            <button className="button secondary small" onClick={onClose}>
+              Discard & close
+            </button>
+          </div>
+        </div>
+      )}
     </Dialog>
   );
 }

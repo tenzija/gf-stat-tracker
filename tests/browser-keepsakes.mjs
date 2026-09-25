@@ -3,9 +3,10 @@ import { mkdir } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
 import sharp from "sharp";
 import { checkWorldBrowser } from "./browser-world.mjs";
+import { checkTreasureBrowser } from "./browser-treasures.mjs";
 
 // Only called by smoke-test.mjs against its disposable local database.
-export async function checkKeepsakeBrowser({ origin, password }) {
+export async function checkKeepsakeBrowser({ origin, password, seedJourney }) {
   const browser = await chromium.launch({
     headless: true,
     ...(process.platform === "win32" ? { channel: "msedge" } : {}),
@@ -21,7 +22,8 @@ export async function checkKeepsakeBrowser({ origin, password }) {
     });
     contexts.push(context);
     await context.addInitScript(() => {
-      localStorage.setItem("love-arcade-seen-milestone", "1");
+      // Skip automatic celebrations for seeded fixtures; test the reward reveal explicitly.
+      localStorage.setItem("love-arcade-seen-milestone", "100000");
       localStorage.setItem(
         "love-arcade-preferences",
         JSON.stringify({ sound: false, motion: false }),
@@ -169,6 +171,7 @@ export async function checkKeepsakeBrowser({ origin, password }) {
     await expect(owner.getByText("More little adventures soon.", { exact: true })).toBeVisible();
     await owner.getByRole("button", { name: "Back to my sticker book" }).click();
     await checkWorldBrowser({ owner, angel, invitation, origin, pageFor, noOverflow });
+    await checkTreasureBrowser({ owner, angel, origin, pageFor, noOverflow, seedJourney });
     await owner.getByRole("button", { name: "Personalize", exact: true }).click();
     await owner.getByRole("button", { name: "Revoke personal access" }).click();
     await owner.getByRole("button", { name: "Confirm", exact: true }).click();
@@ -181,6 +184,15 @@ export async function checkKeepsakeBrowser({ origin, password }) {
     await noOverflow(owner);
     await owner.screenshot({ path: "test-results/screenshots/board-desktop.png", fullPage: true });
     await angel.reload();
+    await angel.getByRole("button", { name: "Photo memories", exact: true }).click();
+    const olderMoments = angel.waitForResponse((response) =>
+      response.url().endsWith("/api/board?limit=120"),
+    );
+    await angel.getByRole("button", { name: "More little moments", exact: true }).click();
+    const olderBoard = await (await olderMoments).json();
+    assert.ok(
+      olderBoard.stickers.some((sticker) => sticker.note === "Our picnic, a memory worth keeping."),
+    );
     await angel.getByRole("button", { name: momentName, exact: true }).click();
     await expect(
       angel.getByText("Open your personal invitation link", { exact: false }),

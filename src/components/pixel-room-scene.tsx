@@ -5,6 +5,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { paletteColor, footprints, type Piece, type RoomConfig } from "@/lib/world";
+import { getTreasure } from "@/lib/treasures";
+import { paintRoomTreasure, paintCompanionTreasure, paintMendedHeart } from "@/lib/treasure-models";
 
 type Props = {
   config: RoomConfig;
@@ -266,6 +268,7 @@ function makeRoom(config: RoomConfig) {
     for (let i = 0; i < 6; i++)
       shell.pixels(star, -0.7 + i * 0.6, 1.9 + (i % 2) * 0.2, -2.94, 0.04, "#ffdf86");
   }
+  if (config.treasures.repairRoom) paintMendedHeart(shell, "room");
   root.add(shell.finish());
   const pieces = new Map<Piece, THREE.Group>();
   function piece(key: Piece, paint: (p: Painter) => void) {
@@ -398,8 +401,19 @@ function makeRoom(config: RoomConfig) {
     box(0, 0.497, 0, 0.11, 0.015, 0.11, pale);
   });
   piece("avatar", (p) => avatar(p, config));
-  piece("companion", (p) => companion(p, config));
-  return { root, pieces };
+  piece("companion", (p) => {
+    companion(p, config);
+    if (config.treasures.companion !== null)
+      paintCompanionTreasure(p, getTreasure(config.treasures.companion));
+    if (config.treasures.repairCompanion) paintMendedHeart(p, "companion");
+  });
+  if (config.treasures.room !== null)
+    piece("treasure", (p) => paintRoomTreasure(p, getTreasure(config.treasures.room!)));
+  const floaters: THREE.Object3D[] = [];
+  root.traverse((object) => {
+    if (typeof object.userData.hover === "number") floaters.push(object);
+  });
+  return { root, pieces, floaters };
 }
 function bow(p: Painter, x: number, y: number, z: number, color: string, size = 0.1) {
   p.box(x - size, y, z, size * 1.5, size * 1.5, size, color);
@@ -748,6 +762,10 @@ export default function PixelRoomScene(props: Props) {
         (latest.current.config.layout.companion.turn * Math.PI) / 2 +
         (playful ? Math.sin((time - playStart) / 150) * 0.4 : 0);
       avatar.position.y = 0.045 + (moving ? Math.sin(time / 800) * 0.006 : 0);
+      world.floaters.forEach((object, index) => {
+        object.position.y =
+          object.userData.hover + (moving ? Math.sin(time / 700 + index) * 0.035 : 0);
+      });
       if (moving || dirty) {
         renderer.render(scene, camera);
         dirty = false;

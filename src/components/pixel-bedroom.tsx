@@ -16,6 +16,7 @@ import {
 import { Dialog } from "./dialog";
 import { api } from "@/lib/client-api";
 import { characters, characterInfo } from "@/lib/types";
+import { TreasureInventory } from "./treasure-inventory";
 import {
   accessories,
   dailyMessage,
@@ -42,13 +43,20 @@ const Scene = dynamic(() => import("./pixel-room-scene"), {
     </div>
   ),
 });
-type Props = { editable: boolean; motion: boolean; onClose: () => void };
-type Tab = "room" | "gaming" | "avatar" | "companion";
+type Props = {
+  editable: boolean;
+  motion: boolean;
+  onClose: () => void;
+  initialTreasure?: number;
+  inventory?: boolean;
+};
+type Tab = "room" | "gaming" | "avatar" | "companion" | "treasures";
 const tabs: { id: Tab; label: string }[] = [
   { id: "room", label: "Bedroom" },
   { id: "gaming", label: "Gaming setup" },
   { id: "avatar", label: "Your avatar" },
   { id: "companion", label: "Companion" },
+  { id: "treasures", label: "Treasure collection" },
 ];
 
 function Choices({
@@ -141,10 +149,16 @@ function ColorChoices({
     </fieldset>
   );
 }
-export default function PixelBedroom({ editable, motion, onClose }: Props) {
+export default function PixelBedroom({
+  editable,
+  motion,
+  onClose,
+  initialTreasure,
+  inventory,
+}: Props) {
   const [room, setRoom] = useState<RoomState | null>(null),
     [draft, setDraft] = useState<RoomConfig | null>(null);
-  const [tab, setTab] = useState<Tab>("room"),
+  const [tab, setTab] = useState<Tab>(inventory || initialTreasure ? "treasures" : "room"),
     [selected, setSelected] = useState<Piece | null>(null);
   const [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(true),
@@ -175,6 +189,7 @@ export default function PixelBedroom({ editable, motion, onClose }: Props) {
                 claimedToday: result.room.claimedToday,
                 day: result.room.day,
                 milestones: result.room.milestones,
+                mendedCount: result.room.mendedCount,
               }
             : result.room,
         );
@@ -232,7 +247,7 @@ export default function PixelBedroom({ editable, motion, onClose }: Props) {
         turn: turn ?? draft.layout[selected].turn,
       },
     };
-    const problem = layoutProblem(layout);
+    const problem = layoutProblem(layout, draft.treasures.room !== null);
     if (problem) {
       setNotice(problem);
       return;
@@ -280,6 +295,7 @@ export default function PixelBedroom({ editable, motion, onClose }: Props) {
               claimedToday: result.room.claimedToday,
               day: result.room.day,
               milestones: result.room.milestones,
+              mendedCount: result.room.mendedCount,
             }
           : result.room,
       );
@@ -426,6 +442,7 @@ export default function PixelBedroom({ editable, motion, onClose }: Props) {
                     key={item.id}
                     id={`room-tab-${item.id}`}
                     role="tab"
+                    aria-label={item.label}
                     aria-selected={tab === item.id}
                     tabIndex={tab === item.id ? 0 : -1}
                     aria-controls={`room-panel-${item.id}`}
@@ -458,6 +475,19 @@ export default function PixelBedroom({ editable, motion, onClose }: Props) {
                 id={`room-panel-${tab}`}
                 aria-labelledby={`room-tab-${tab}`}
               >
+                {tab === "treasures" && (
+                  <TreasureInventory
+                    room={room}
+                    equipped={draft.treasures}
+                    disabled={disabled}
+                    initialTier={initialTreasure}
+                    onChange={(treasures) => {
+                      update({ treasures });
+                      if (treasures.room !== draft.treasures.room)
+                        setSelected(treasures.room === null ? null : "treasure");
+                    }}
+                  />
+                )}
                 {tab === "room" && (
                   <>
                     <Choices

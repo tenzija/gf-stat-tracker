@@ -24,6 +24,7 @@ export type BoardDocument = {
   totalStickers: number;
   legacyImportHash?: string;
   keepsakeVersion?: number;
+  mendedCount?: number;
 };
 export type StickerDocument = Sticker & { _id: string; sequence: number };
 export type MilestoneDocument = Milestone & { _id: number };
@@ -62,6 +63,7 @@ async function initialize(client: MongoClient, name: string) {
     store.db.collection("letters").createIndex({ createdAt: -1, id: -1 }),
     store.db.collection("replies").createIndex({ stickerId: 1, createdAt: 1, id: 1 }),
     store.db.collection("wishes").createIndex({ createdAt: -1, id: -1 }),
+    store.db.collection("repairs").createIndex({ status: 1, updatedAt: -1, stickerId: 1 }),
   ]);
   try {
     await store.boards.updateOne(
@@ -128,7 +130,10 @@ export async function transaction<T>(
       readConcern: { level: "snapshot" },
       writeConcern: { w: "majority" },
       readPreference: "primary",
-      timeoutMS: 10_000,
+      // Driver 7.6 incorrectly sends maxTimeMS on ordinary cursor getMore calls
+      // when the timeout comes from withTransaction. Keep network timeouts on
+      // the client and bound commits without enabling transaction-level CSOT.
+      maxCommitTimeMS: 5_000,
     }),
   );
 }
