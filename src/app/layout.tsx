@@ -7,6 +7,7 @@ import "@fontsource/nunito/latin-900.css";
 import "@fontsource/press-start-2p/latin-400.css";
 import "./globals.css";
 import "./keepsakes.css";
+import "./world.css";
 
 const description =
   "A little world of love, happy moments, and pixel-perfect magic. A sticker scrapbook made just for My Angel.";

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
 import sharp from "sharp";
+import { checkWorldBrowser } from "./browser-world.mjs";
 
 // Only called by smoke-test.mjs against its disposable local database.
 export async function checkKeepsakeBrowser({ origin, password }) {
@@ -167,11 +168,14 @@ export async function checkKeepsakeBrowser({ origin, password }) {
     await owner.getByRole("button", { name: "Send a little love" }).click();
     await expect(owner.getByText("More little adventures soon.", { exact: true })).toBeVisible();
     await owner.getByRole("button", { name: "Back to my sticker book" }).click();
+    await checkWorldBrowser({ owner, angel, invitation, origin, pageFor, noOverflow });
     await owner.getByRole("button", { name: "Personalize", exact: true }).click();
-    await owner.getByRole("button", { name: "Revoke reply access" }).click();
+    await owner.getByRole("button", { name: "Revoke personal access" }).click();
     await owner.getByRole("button", { name: "Confirm", exact: true }).click();
     await expect(
-      owner.getByText("Previous invitations and reply access have been revoked.", { exact: true }),
+      owner.getByText("Previous invitations and personal access have been revoked.", {
+        exact: true,
+      }),
     ).toBeVisible();
     await owner.getByRole("button", { name: "Close dialog", exact: true }).click();
     await noOverflow(owner);

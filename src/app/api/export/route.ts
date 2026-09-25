@@ -3,6 +3,7 @@ import { hasSession, SESSION_COOKIE } from "@/lib/auth";
 import { readBoard } from "@/lib/database";
 import { storageFailure } from "@/lib/http";
 import { exportKeepsakes } from "@/lib/keepsakes";
+import { readRoom, readWishes } from "@/lib/world-store";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET(request: NextRequest) {
@@ -12,10 +13,12 @@ export async function GET(request: NextRequest) {
     return new NextResponse(
       JSON.stringify(
         {
-          version: 2,
+          version: 3,
           exportedAt: new Date().toISOString(),
           ...(await readBoard(2147483647)),
           ...(await exportKeepsakes()),
+          room: await readRoom(),
+          wishes: await readWishes(),
           photoNote:
             "Photo files are separate from this JSON. Download them from each moment while signed in.",
         },

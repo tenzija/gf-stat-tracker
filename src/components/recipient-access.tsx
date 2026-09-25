@@ -22,7 +22,7 @@ export function useRecipientAccess() {
         setRecipient(result.recipient);
         if (invited.current)
           setMessage(
-            "Welcome, angel. Your reactions and little replies are unlocked on this device. 💗",
+            "Welcome, angel. Your bedroom, wish jar, reactions, and little replies are unlocked on this device. 💗",
           );
       })
       .catch((error: unknown) => {
@@ -42,7 +42,7 @@ export function useRecipientAccess() {
       await api("/api/recipient", "DELETE");
       setRecipient(false);
       setMessage(
-        "Your replies are locked on this device. Your invitation link will unlock them again.",
+        "Your personal access is locked on this device. Your invitation link will unlock it again.",
       );
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Couldn't lock replies. Try again.");
@@ -70,7 +70,7 @@ export function InvitationControls() {
       } else {
         await api("/api/recipient/invite", "DELETE");
         setLink("");
-        setMessage("Previous invitations and reply access have been revoked.");
+        setMessage("Previous invitations and personal access have been revoked.");
       }
       setConfirm(null);
     } catch (error) {
@@ -85,8 +85,8 @@ export function InvitationControls() {
         <Heart size={17} /> Her own little key
       </h3>
       <p>
-        Send her an invitation to unlock reactions and replies, without sharing your owner password.
-        It works on her devices for up to a year.
+        Send her an invitation to unlock her bedroom, wish jar, reactions, and replies, without
+        sharing your owner password. It works on her devices for up to a year.
       </p>
       <div className="keepsake-actions">
         <button
@@ -103,7 +103,7 @@ export function InvitationControls() {
           disabled={busy}
           onClick={() => setConfirm("revoke")}
         >
-          Revoke reply access
+          Revoke personal access
         </button>
       </div>
       {confirm && (
@@ -111,7 +111,7 @@ export function InvitationControls() {
           <p>
             {confirm === "create"
               ? "A fresh invitation will replace the old link and lock previously invited devices until she opens the new one."
-              : "This locks replies on all invited devices. Her saved messages and reactions stay safe."}
+              : "This locks decorating, wishes, and replies on all invited devices. Her saved room, wishes, messages, and reactions stay safe."}
           </p>
           <div className="keepsake-actions">
             <button

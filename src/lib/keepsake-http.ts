@@ -38,7 +38,7 @@ export async function actor(request: NextRequest, write = false) {
   if (await hasAngelAccess(request.cookies.get(ANGEL_COOKIE)?.value)) return "angel" as const;
   throw new KeepsakeError(
     401,
-    "Open your personal invitation link to unlock replies, or sign in as the owner.",
+    "Open your personal invitation link to unlock your little world, or sign in as the owner.",
   );
 }
 export async function owner(request: NextRequest) {
