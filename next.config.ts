@@ -1,7 +1,8 @@
 import type { NextConfig } from "next";
 
 const config: NextConfig = {
-  output: "standalone",
+  // Docker runs the standalone server; local production uses `next start`.
+  output: process.env.BUILD_STANDALONE === "true" ? "standalone" : undefined,
   outputFileTracingExcludes: {
     "/*": ["./data/**/*", "./test-results/**/*", "./tests/**/*", "./docs/**/*"],
   },

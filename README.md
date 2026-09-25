@@ -46,6 +46,12 @@ npm run build
 npm run start
 ```
 
+Before running `npm run start`, stop `npm run dev` (or an earlier production server) with **Ctrl+C** in its terminal. Both use port 3000, so running them together produces `EADDRINUSE: address already in use :::3000`. The build can succeed while the development server is still running.
+
+If you intentionally need both servers, use `npm run start -- --port 3001` and open `http://localhost:3001`. Set `APP_URL` to that exact origin for local production testing so owner actions pass origin validation; restore your public HTTPS origin before deploying.
+
+Local production builds use Next.js's default output for `npm run start`. The Dockerfile sets `BUILD_STANDALONE=true` during its build to generate the standalone server used by the container.
+
 The Docker build excludes credentials and data, runs as an unprivileged user, and includes a health check. Compose reads the MongoDB credentials from `.env.local`; no local database volume is needed. Builds do not contact MongoDB. Docker itself has not been exercised in this workspace. No website has been published as part of the local implementation.
 
 Both `mongodb+srv://` and standard `mongodb://` Atlas URIs are supported. If Node reports `querySrv ECONNREFUSED` while Windows DNS succeeds, use Atlas's equivalent standard connection string with all seed hosts, TLS, the replica-set name, and authentication database. Do not disable TLS to resolve a DNS error. Keep credentials out of committed files and shell command history.
