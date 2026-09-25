@@ -36,10 +36,17 @@ import {
   X,
 } from "lucide-react";
 import { Dialog } from "./dialog";
+import { LoveLetters } from "./love-letters";
+import { MomentDialog } from "./moment-dialog";
+import { PhotoPicker } from "./photo-picker";
+import { InvitationControls, useRecipientAccess } from "./recipient-access";
+import { api } from "@/lib/client-api";
 import {
   characterInfo,
   characters,
   getMilestoneInfo,
+  reactionInfo,
+  type MemoryPhoto,
   type Board,
   type Character,
   type Milestone,
@@ -49,19 +56,6 @@ import {
 
 type Modal = "login" | "sticker" | "settings" | "magic" | "how" | null;
 type Preferences = { sound: boolean; motion: boolean };
-
-async function api<T>(url: string, method = "GET", body?: unknown): Promise<T> {
-  const response = await fetch(url, {
-    method,
-    headers: body ? { "Content-Type": "application/json" } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-    cache: "no-store",
-    signal: AbortSignal.timeout(12_000),
-  });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "Something went wrong. Please try again.");
-  return result;
-}
 
 function CharacterImage({
   character,
@@ -144,9 +138,16 @@ export function LoveArcade({
 }) {
   const [board, setBoard] = useState(initialBoard);
   const [owner, setOwner] = useState(initialOwner);
+  const {
+    recipient,
+    message: invitationMessage,
+    setMessage: setInvitationMessage,
+    lock: lockReplies,
+  } = useRecipientAccess();
+  const [lettersOpen, setLettersOpen] = useState(false);
   const [preferences, setPreferences] = useState<Preferences>({ sound: false, motion: true });
   const [modal, setModal] = useState<Modal>(null);
-  const [filter, setFilter] = useState<"all" | StickerKind>("all");
+  const [filter, setFilter] = useState<"all" | "photos" | StickerKind>("all");
   const [selectedSticker, setSelectedSticker] = useState<Sticker | null>(null);
   const [selectedCharacter, setSelectedCharacter] = useState<Character>("kitty");
   const [milestone, setMilestone] = useState<Milestone | null>(null);
@@ -163,8 +164,8 @@ export function LoveArcade({
     celebrationRef.current = celebrate;
   }, [celebrate]);
   useEffect(() => {
-    modalOpen.current = Boolean(modal || milestone || selectedSticker);
-  }, [modal, milestone, selectedSticker]);
+    modalOpen.current = Boolean(modal || milestone || selectedSticker || lettersOpen);
+  }, [modal, milestone, selectedSticker, lettersOpen]);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -195,6 +196,9 @@ export function LoveArcade({
       void celebrationRef.current();
     }
   }, []);
+  const refreshKeepsakes = useCallback(async () => {
+    receiveBoard(await api<Board>(`/api/board?limit=${requestLimit.current}`));
+  }, [receiveBoard]);
 
   useEffect(() => {
     let cancelled = false;
@@ -271,7 +275,8 @@ export function LoveArcade({
   }
 
   const visibleStickers = board.stickers.filter(
-    (sticker) => filter === "all" || sticker.kind === filter,
+    (sticker) =>
+      filter === "all" || (filter === "photos" ? Boolean(sticker.photo) : sticker.kind === filter),
   );
   const progress = board.positiveCount % 3;
   const nextOrdinal = Math.floor(board.positiveCount / 3) + 1;
@@ -299,8 +304,8 @@ export function LoveArcade({
           <a href="#milestones">
             <Star size={15} /> Milestones
           </a>
-          <a href="#love-note">
-            <MessageCircleHeart size={15} /> A love note
+          <a href="#love-letters">
+            <MessageCircleHeart size={15} /> Love letters
           </a>
         </nav>
         <div className="header-tools">
@@ -468,6 +473,19 @@ export function LoveArcade({
           </div>
         </section>
 
+        {invitationMessage && (
+          <div className="invitation-banner" role="status">
+            <Heart size={20} />
+            <p>{invitationMessage}</p>
+            <button
+              className="icon-button"
+              aria-label="Dismiss invitation message"
+              onClick={() => setInvitationMessage("")}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
         {owner && (
           <div className="owner-toolbar">
             <span>
@@ -508,6 +526,7 @@ export function LoveArcade({
                     ["all", "All moments"],
                     ["plus", "The sweet stuff"],
                     ["minus", "Do-overs"],
+                    ["photos", "Photo memories"],
                   ] as const
                 ).map(([value, label]) => (
                   <button
@@ -542,8 +561,38 @@ export function LoveArcade({
                     <span className={`sticker-kind ${sticker.kind}`}>
                       {sticker.kind === "plus" ? <Plus size={17} /> : <Minus size={17} />}
                     </span>
-                    <CharacterImage character={sticker.character} size={80} />
+                    {sticker.photo ? (
+                      <span className="sticker-photo">
+                        <Image
+                          src={`/api/photos/${sticker.photo.id}`}
+                          alt=""
+                          width={sticker.photo.width}
+                          height={sticker.photo.height}
+                          unoptimized
+                        />
+                        <span className="sticker-photo-friend">
+                          <CharacterImage character={sticker.character} size={33} />
+                        </span>
+                      </span>
+                    ) : (
+                      <CharacterImage character={sticker.character} size={80} />
+                    )}
                     <span className="sticker-note">{sticker.note}</span>
+                    {(sticker.reaction || Boolean(sticker.replyCount)) && (
+                      <span className="sticker-response">
+                        {sticker.reaction && (
+                          <span aria-label={reactionInfo[sticker.reaction].label}>
+                            {reactionInfo[sticker.reaction].emoji}
+                          </span>
+                        )}
+                        {Boolean(sticker.replyCount) && (
+                          <span>
+                            <MessageCircleHeart size={12} /> {sticker.replyCount}{" "}
+                            {sticker.replyCount === 1 ? "reply" : "replies"}
+                          </span>
+                        )}
+                      </span>
+                    )}
                     <time dateTime={sticker.createdAt}>
                       {new Date(sticker.createdAt).toLocaleDateString("en-GB", {
                         day: "numeric",
@@ -571,20 +620,38 @@ export function LoveArcade({
                 <h3>
                   {filter === "minus"
                     ? "A clean little slate."
-                    : filter === "plus"
-                      ? "The sweetest things are on their way."
-                      : "Every love story starts somewhere."}
+                    : filter === "photos"
+                      ? "A little space for your favorite photos."
+                      : filter === "plus"
+                        ? "The sweetest things are on their way."
+                        : "Every love story starts somewhere."}
                 </h3>
                 <p>
                   {filter === "minus"
                     ? "No do-overs here. Just a fresh page and a little love."
-                    : "Your first sticker is waiting to become a happy memory."}
+                    : filter === "photos"
+                      ? "Your person can add a photo to any sticker. Each one becomes a little Polaroid to keep."
+                      : "Your first sticker is waiting to become a happy memory."}
                   <br />
-                  {filter !== "minus" && "This is where we’ll keep them all."}
+                  {filter !== "minus" &&
+                    filter !== "photos" &&
+                    "This is where we’ll keep them all."}
                 </p>
                 {owner ? (
-                  <button className="button secondary small" onClick={() => setModal("sticker")}>
-                    <Plus size={15} /> Add the first sticker
+                  <button
+                    className="button secondary small"
+                    onClick={() =>
+                      filter === "photos" && board.totalStickers > 0
+                        ? setFilter("all")
+                        : setModal("sticker")
+                    }
+                  >
+                    <Plus size={15} />{" "}
+                    {filter === "photos"
+                      ? board.totalStickers > 0
+                        ? "Choose a moment to add a photo"
+                        : "Add your first photo memory"
+                      : "Add the first sticker"}
                   </button>
                 ) : (
                   <span className="empty-signoff">made with love, especially for you ♡</span>
@@ -690,6 +757,13 @@ export function LoveArcade({
             </section>
           </aside>
         </div>
+
+        <LoveLetters
+          letters={board.letters}
+          owner={owner}
+          onChange={refreshKeepsakes}
+          onModalChange={setLettersOpen}
+        />
 
         <section
           id="milestones"
@@ -824,6 +898,11 @@ export function LoveArcade({
           {owner ? <LogOut size={13} /> : <LockKeyhole size={13} />}
           {owner ? "Lock owner mode" : "Owner access"}
         </button>
+        {recipient && (
+          <button className="subtle-link" onClick={() => void lockReplies()}>
+            <LockKeyhole size={13} /> Lock my replies
+          </button>
+        )}
       </footer>
       <div className="bottom-pixels" aria-hidden="true">
         ♥ ✦ ♥ ✦ ♥ ✦ ♥ ✦ ♥ ✦ ♥ ✦ ♥ ✦ ♥ ✦ ♥ ✦ ♥ ✦ ♥
@@ -943,32 +1022,16 @@ export function LoveArcade({
         </Dialog>
       )}
       {selectedSticker && (
-        <Dialog
-          title="Your little moment"
+        <MomentDialog
+          key={selectedSticker.id}
+          sticker={
+            board.stickers.find((entry) => entry.id === selectedSticker.id) || selectedSticker
+          }
+          owner={owner}
+          recipient={recipient}
           onClose={() => setSelectedSticker(null)}
-          className="sticker-detail"
-        >
-          <div className="eyebrow">
-            {selectedSticker.kind === "plus" ? "A SWEET LITTLE WIN" : "A LITTLE DO-OVER"}
-          </div>
-          <div className={`detail-art ${characterInfo[selectedSticker.character].color}`}>
-            <CharacterImage character={selectedSticker.character} size={130} />
-            <span className={`sticker-kind ${selectedSticker.kind}`}>
-              {selectedSticker.kind === "plus" ? <Plus /> : <Minus />}
-            </span>
-          </div>
-          <h2>{selectedSticker.note}</h2>
-          <p>From your person, with love.</p>
-          <time dateTime={selectedSticker.createdAt}>
-            {new Date(selectedSticker.createdAt).toLocaleString("en-GB", {
-              dateStyle: "long",
-              timeStyle: "short",
-            })}
-          </time>
-          <button className="button secondary full-width" onClick={() => setSelectedSticker(null)}>
-            Back to my sticker book <Heart size={16} />
-          </button>
-        </Dialog>
+          onChange={refreshKeepsakes}
+        />
       )}
       {milestone && (
         <CelebrationDialog
@@ -1048,12 +1111,14 @@ function StickerDialog({
   const [kind, setKind] = useState<StickerKind>("plus");
   const [character, setCharacter] = useState<Character>("kitty");
   const [note, setNote] = useState("");
+  const [photo, setPhoto] = useState<MemoryPhoto | null>(null);
+  const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const requestId = useRef<string | null>(null);
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || uploading) return;
     setBusy(true);
     setError("");
     requestId.current ??= crypto.randomUUID();
@@ -1061,7 +1126,13 @@ function StickerDialog({
       const result = await api<{ board: Board; milestone: Milestone | null }>(
         "/api/stickers",
         "POST",
-        { id: requestId.current, kind, character, note: note.trim() },
+        {
+          id: requestId.current,
+          kind,
+          character,
+          note: note.trim(),
+          ...(photo ? { photoId: photo.id } : {}),
+        },
       );
       onSave(result.board, result.milestone);
     } catch (error) {
@@ -1071,7 +1142,12 @@ function StickerDialog({
     }
   }
   return (
-    <Dialog title="Add a little moment" onClose={onClose}>
+    <Dialog
+      title="Add a little moment"
+      onClose={() => {
+        if (!busy && !uploading) onClose();
+      }}
+    >
       <div className="eyebrow">A NOTE FROM YOUR HEART</div>
       <h2>Add a little moment</h2>
       <p>The small things are the big things.</p>
@@ -1147,6 +1223,15 @@ function StickerDialog({
               : "A little thing we can work on together..."
           }
         />
+        <PhotoPicker
+          value={photo}
+          onChange={(next) => {
+            setPhoto(next);
+            requestId.current = null;
+          }}
+          onBusy={setUploading}
+          disabled={busy}
+        />
         {kind === "minus" && (
           <p className="gentle-note">
             <HeartHandshake size={15} /> This adds a minus sticker. Her earned milestones and
@@ -1158,7 +1243,7 @@ function StickerDialog({
             {error}
           </p>
         )}
-        <button className="button primary full-width" disabled={busy || !note.trim()}>
+        <button className="button primary full-width" disabled={busy || uploading || !note.trim()}>
           {busy ? "Saving your little moment..." : `Add ${kind === "plus" ? "+1" : "−1"} sticker`}
           <Heart size={17} />
         </button>
@@ -1230,6 +1315,11 @@ function SettingsDialog({
       <a className="button text-button export-button" href="/api/export" download>
         <Download size={15} /> Download a keepsake of all your moments
       </a>
+      <p className="field-hint">
+        Includes your letters, reactions, and replies. Download photo files from their individual
+        moments.
+      </p>
+      <InvitationControls />
     </Dialog>
   );
 }

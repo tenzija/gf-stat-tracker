@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { hasSession, SESSION_COOKIE } from "@/lib/auth";
 import { readBoard } from "@/lib/database";
 import { storageFailure } from "@/lib/http";
+import { exportKeepsakes } from "@/lib/keepsakes";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET(request: NextRequest) {
@@ -10,7 +11,14 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Owner access required." }, { status: 401 });
     return new NextResponse(
       JSON.stringify(
-        { version: 1, exportedAt: new Date().toISOString(), ...(await readBoard(2147483647)) },
+        {
+          version: 2,
+          exportedAt: new Date().toISOString(),
+          ...(await readBoard(2147483647)),
+          ...(await exportKeepsakes()),
+          photoNote:
+            "Photo files are separate from this JSON. Download them from each moment while signed in.",
+        },
         null,
         2,
       ),

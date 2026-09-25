@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { hasSession, SESSION_COOKIE } from "./auth";
+import { KeepsakeError } from "./keepsake-errors";
 
 export function safeOrigin(request: NextRequest) {
   const origin = request.headers.get("origin");
@@ -28,6 +29,11 @@ export async function requireOwner(request: NextRequest) {
 }
 
 export function storageFailure(operation: string, error: unknown) {
+  if (error instanceof KeepsakeError)
+    return NextResponse.json(
+      { error: error.message },
+      { status: error.status, headers: { "Cache-Control": "no-store" } },
+    );
   console.error(operation, { type: error instanceof Error ? error.name : "UnknownError" });
   return NextResponse.json(
     { error: "Your little world is temporarily unavailable. Please try again in a moment." },
@@ -35,11 +41,11 @@ export function storageFailure(operation: string, error: unknown) {
   );
 }
 
-export async function readJson(request: NextRequest) {
+export async function readJson(request: NextRequest, maxBytes = 8192) {
   if (!request.headers.get("content-type")?.includes("application/json"))
     throw new Error("Expected JSON");
   const declared = Number(request.headers.get("content-length"));
-  if (declared > 8192) throw new Error("Request too large");
+  if (declared > maxBytes) throw new Error("Request too large");
   const reader = request.body?.getReader();
   if (!reader) throw new Error("Empty request");
   const chunks: Uint8Array[] = [];
@@ -48,7 +54,7 @@ export async function readJson(request: NextRequest) {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > 8192) {
+    if (size > maxBytes) {
       await reader.cancel();
       throw new Error("Request too large");
     }

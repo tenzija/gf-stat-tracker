@@ -14,6 +14,7 @@
     "format:check": "prettier --check .",
     "assets": "node scripts/prepare-assets.mjs",
     "test:smoke": "node scripts/smoke-test.mjs",
+    "test:browser": "node scripts/smoke-test.mjs --browser",
     "migrate:sqlite": "tsx scripts/migrate-sqlite.ts",
     "db:check": "node scripts/check-mongodb.mjs"
   },
@@ -33,6 +34,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@playwright/test": "^1.63.0",
     "@types/better-sqlite3": "^9.6.0",
     "@types/canvas-confetti": "^1.9.0",
     "@types/node": "^24.13.4",

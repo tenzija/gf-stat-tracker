@@ -25,9 +25,23 @@ The owner password is separate from your MongoDB database-user password. No defa
 - Owner mode adds a plus or minus sticker, chooses its character, and requires a short note. You can change her nickname and the love note, or download a JSON keepsake containing the whole board.
 - The score is `positive stickers − minus stickers`. Every third **positive** sticker unlocks a celebration: 3, 6, 9, 12, 15, and so on. Minus stickers do not subtract positive progress or erase earned milestones.
 - Each milestone can be replayed. Her device checks for new stickers every 15 seconds while the page is visible, and refreshes on focus. Newly received achievements celebrate once per browser; achievements remain stored on the server.
-- Sound starts off. Both sound and motion have controls; system reduced-motion settings are respected. These preferences and the last seen celebration are the only browser-local state.
+- Sound starts off. Both sound and motion have controls; system reduced-motion settings are respected. Preferences, the last seen celebration, and bookmarks for opened letters are saved on each device. Actual memories, letters, photos, and conversations are stored in MongoDB.
 - The board starts empty. Decorative preview stickers are not presented as earned moments.
 - The scrapbook loads the latest 60 entries initially, then up to 1,000 on request. All scores, milestones, and owner exports include the full history.
+
+## Letters, replies, and photo memories
+
+No new environment variables or external storage service are needed. Deploy this update using the existing MongoDB and owner settings. New collections and indexes are created automatically, and existing stickers and milestones are preserved. The pixel bedroom is planned for a later update.
+
+1. **Write a love letter:** unlock Owner mode, scroll to **Your little letterbox**, and choose **Write a letter**. Add an “Open when…” title, choose a character, and write up to 4,000 characters. **Seal with love** publishes it immediately. Open a letter and select **Edit letter** to change or remove it. The letterbox holds up to 100 letters; the opened bookmark is local to each device.
+2. **Invite her to reply:** open **Personalize → Her own little key → Create a fresh invitation**, confirm, and privately send her the generated link. Opening it unlocks reactions and replies on that browser without your owner password. The token travels in the URL fragment, is immediately removed from the address bar, and is stored in an HttpOnly cookie; only its hash is stored in MongoDB. The invitation lasts up to a year. Creating another link, revoking access, or changing the owner password invalidates previous invitations/devices. She can use **Lock my replies** on a shared device.
+3. **React and chat:** she opens a sticker, picks a reaction, or writes a reply of up to 500 characters. Tapping the selected reaction removes it. You can reply in Owner mode. She can remove her own replies; you can remove either person's replies. Each moment supports up to 100 replies. Conversations refresh while open and never change scores or milestones.
+4. **Add a photo:** select an optional JPG, PNG, or WebP image when adding a sticker. For older stickers, open the moment in Owner mode and choose **Add a photo** or **Change photo**. Save the change; removing/replacing a photo never removes its sticker or changes the score. The **Photo memories** filter shows photos among the currently loaded stickers; use **More little moments** to include older entries.
+5. **Keep a backup:** the JSON keepsake export now includes full letters, reactions, and replies (format version 2). Photo bytes are separate: use **Download photo** in each moment, and enable Atlas backups for the full database.
+
+The board, letters, published photos, and reaction summaries remain readable by anyone with the board URL. Reply text requires owner or invitation access. An invitation permits reactions and replies only; it never grants permission to award stickers, edit letters/settings, upload photos, or export the board.
+
+Photos are prepared in the browser and validated/re-encoded on the server. Input files can be up to 20 MB in the picker; uploads are capped at 3 MB, resized to at most 1,600 pixels on the longest side, and stored as WebP (at most 1.5 MB per photo). EXIF/location data is removed. HEIC and animated formats are not supported; export those as a still JPG first. Unattached uploads are owner-only and expire after 24 hours; attached images are retained. Replacing/removing an attached image deletes the old file. Photo storage counts toward your Atlas storage allowance.
 
 ## Production hosting
 
@@ -56,7 +70,7 @@ The Docker build excludes credentials and data, runs as an unprivileged user, an
 
 Both `mongodb+srv://` and standard `mongodb://` Atlas URIs are supported. If Node reports `querySrv ECONNREFUSED` while Windows DNS succeeds, use Atlas's equivalent standard connection string with all seed hosts, TLS, the replica-set name, and authentication database. Do not disable TLS to resolve a DNS error. Keep credentials out of committed files and shell command history.
 
-Anyone with the deployed URL can view the scrapbook. Only the owner can mutate it. The page asks search engines not to index it; this is **not** viewer authentication. Deploy behind an access gate if the viewing link also needs to be private.
+Anyone with the deployed URL can view the scrapbook. Only the owner can award stickers or manage its content; invitation holders can react and reply. The page asks search engines not to index it; this is **not** viewer authentication. Deploy behind an access gate if the viewing link also needs to be private.
 
 Login uses rate limits stored atomically in MongoDB, random server sessions stored as hashes, HttpOnly/SameSite=Strict cookies, secure cookies in production, and exact Origin validation. Sessions expire after seven days. The default login limit is shared by this single-owner app. Only enable `TRUST_PROXY=true` if your reverse proxy strips and overwrites `X-Forwarded-For`.
 
@@ -77,11 +91,13 @@ npm run build
 
 After building, `npm run test:smoke` boots the compiled app on port 3100 with its own local MongoDB replica set and checks the actual HTTP login, sticker, milestone, metadata, asset, export, and logout flows.
 
+`npm run test:browser` additionally runs headless Playwright checks for owner login, letter creation/reading/editing, real photo uploads, invitations, reactions, replies, persistence, and revocation at desktop, 390px, and 320px mobile widths. It checks horizontal overflow and browser errors and saves screenshots in ignored `test-results/screenshots`. On Windows it uses installed Microsoft Edge; on other systems install Chromium first with `npx playwright install chromium`. These tests also use the disposable test database, never your live board.
+
 Tests start a real, isolated MongoDB replica set bound to loopback and override any inherited MongoDB credentials. They never use your Atlas cluster. The first run downloads a MongoDB server binary into ignored `test-results/mongodb-binaries`; later runs reuse it. Replica-set data is temporary and removed when the test server stops.
 
-The suite covers authorization, origin validation, input bounds, concurrent rate limits, expiry/revocation, duplicate-request safety, rollback, concurrent milestone awards, exports, and safe/idempotent SQLite imports.
+The suite covers authorization, origin validation, input bounds, concurrent rate limits, expiry/revocation, duplicate-request safety, rollback, concurrent milestone awards, letter management, private invitation permissions, concurrent replies, image decoding/EXIF removal, photo replacement, exports, and safe/idempotent SQLite imports.
 
-Responsive breakpoints cover small phones through desktop; images have explicit dimensions and responsive sizes, fonts are served locally, and confetti loads only when needed. The application uses native dialog focus trapping, accessible form labels, keyboard focus outlines, and a skip link. Browser/device visual testing must still be completed because no browser connection was available during implementation.
+Responsive breakpoints cover small phones through desktop; images have explicit dimensions, fonts are served locally, and confetti loads only when needed. The application uses native dialog focus trapping, accessible form labels, keyboard focus outlines, and a skip link. The keepsake update has been tested in headless Edge at desktop and mobile viewport sizes; a final check on your actual phones, especially iOS/Safari, is still useful.
 
 ## Artwork and sharing
 

@@ -1,12 +1,33 @@
 export const characters = ["kitty", "melody", "cinna", "kuromi"] as const;
 export type Character = (typeof characters)[number];
 export type StickerKind = "plus" | "minus";
+export const reactions = ["love", "happy", "hug", "touched"] as const;
+export type Reaction = (typeof reactions)[number];
+export const reactionInfo: Record<Reaction, { emoji: string; label: string }> = {
+  love: { emoji: "💗", label: "Love this" },
+  happy: { emoji: "🥰", label: "Made me smile" },
+  hug: { emoji: "🫂", label: "Sending a hug" },
+  touched: { emoji: "🥹", label: "A little emotional" },
+};
+export type MemoryPhoto = { id: string; width: number; height: number };
+export type LetterPreview = { id: string; title: string; character: Character; createdAt: string };
+export type LoveLetter = LetterPreview & { body: string; updatedAt: string };
+export type Reply = {
+  id: string;
+  stickerId: string;
+  from: "owner" | "angel";
+  text: string;
+  createdAt: string;
+};
 export type Sticker = {
   id: string;
   kind: StickerKind;
   character: Character;
   note: string;
   createdAt: string;
+  photo?: MemoryPhoto;
+  reaction?: Reaction | null;
+  replyCount?: number;
 };
 export type Milestone = { id: number; positiveCount: number; createdAt: string };
 export type Board = {
@@ -19,6 +40,7 @@ export type Board = {
   score: number;
   totalStickers: number;
   hasMore: boolean;
+  letters: LetterPreview[];
 };
 export const characterInfo: Record<
   Character,

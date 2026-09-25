@@ -149,6 +149,10 @@ try {
   console.log(
     "PASS: personalization, complete keepsake export, session revocation, and custom 404",
   );
+  if (process.argv.includes("--browser")) {
+    const { checkKeepsakeBrowser } = await import("../tests/browser-keepsakes.mjs");
+    await checkKeepsakeBrowser({ origin, password });
+  }
 } finally {
   server.kill();
   await mongo.stop();
