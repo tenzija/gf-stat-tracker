@@ -9,6 +9,7 @@ import "./globals.css";
 import "./keepsakes.css";
 import "./world.css";
 import "./treasures.css";
+import "./living.css";
 
 const description =
   "A little world of love, happy moments, and pixel-perfect magic. A sticker scrapbook made just for My Angel.";

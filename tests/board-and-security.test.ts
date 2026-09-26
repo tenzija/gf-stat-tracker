@@ -64,6 +64,12 @@ import { defaultRoom, layoutProblem } from "../src/lib/world";
 import { getTreasure, canEquipTreasure, emptyTreasures } from "../src/lib/treasures";
 import { changeRepair, readRepair } from "../src/lib/repair-store";
 import { GET as getRepair, PATCH as patchRepair } from "../src/app/api/repairs/[id]/route";
+import { GET as getActivity, POST as postActivity } from "../src/app/api/activity/route";
+import { GET as getMemories } from "../src/app/api/memories/route";
+import { GET as getMoment } from "../src/app/api/moments/[id]/route";
+import { readActivity, markActivityRead } from "../src/lib/living-store";
+import { roomLight } from "../src/lib/living";
+import { addReply, readLetter } from "../src/lib/keepsakes";
 
 let server: Awaited<ReturnType<typeof startTestMongo>>;
 let store: Store;
@@ -91,9 +97,16 @@ beforeEach(async () => {
     store.milestones.deleteMany({}),
     store.sessions.deleteMany({}),
     store.rateLimits.deleteMany({}),
-    ...["letters", "photos", "replies", "invitations", "rooms", "wishes", "repairs"].map((name) =>
-      store.db.collection(name).deleteMany({}),
-    ),
+    ...[
+      "letters",
+      "photos",
+      "replies",
+      "invitations",
+      "rooms",
+      "wishes",
+      "repairs",
+      "activity_reads",
+    ].map((name) => store.db.collection(name).deleteMany({})),
     store.boards.updateOne(
       { _id: "main" },
       {
@@ -379,7 +392,7 @@ test("exports require owner access and contain the complete history", async () =
     request("/api/export", "GET", undefined, await createSession()),
   );
   const data = await response.json();
-  assert.equal(data.version, 4);
+  assert.equal(data.version, 5);
   assert.equal(data.totalStickers, 1);
   assert.equal(data.stickers.length, 1);
 });
@@ -1116,7 +1129,7 @@ test("owner exports include room progress and private wishes without invitation 
   const result = await (
     await exportBoard(request("/api/export", "GET", undefined, await createSession()))
   ).json();
-  assert.equal(result.version, 4);
+  assert.equal(result.version, 5);
   assert.equal(result.room.visits, 1);
   assert.equal(result.wishes[0].text, "Our private wish");
   assert.equal(JSON.stringify(result).includes(token), false);
@@ -1366,7 +1379,7 @@ test("repair exports include private history; more repairs do not mint positive 
   }
   const owner = await createSession();
   const data = await (await exportBoard(request("/api/export", "GET", undefined, owner))).json();
-  assert.equal(data.version, 4);
+  assert.equal(data.version, 5);
   assert.equal(data.repairs.length, 2);
   assert.equal(data.room.mendedCount, 2);
   assert.equal(data.room.milestones, 0);
@@ -1379,4 +1392,259 @@ test("repair exports include private history; more repairs do not mint positive 
   const config = structuredClone(defaultRoom);
   config.treasures.companion = 2;
   await assert.rejects(saveRoom({ revision: 0, config }), { status: 403 });
+});
+
+test("living inboxes are private, scoped by role, and revoked with the invitation", async () => {
+  const angel = await createInvitation(),
+    owner = await createSession();
+  const entry = sticker();
+  await addSticker(entry);
+  await addReply(entry.id, randomUUID(), "Her private hello", "angel");
+  await addReply(entry.id, randomUUID(), "His private hello", "owner");
+  const note = letter();
+  await saveLetter(note, true);
+  assert.equal((await getActivity(request("/api/activity", "GET"))).status, 401);
+  const response = await getActivity(angelRequest("/api/activity", "GET", undefined, angel));
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  const feed = await response.json();
+  assert.ok(feed.items.some((item: { title: string }) => item.title === "His private hello"));
+  assert.ok(!JSON.stringify(feed).includes("Her private hello"));
+  assert.ok(!JSON.stringify(feed).includes(note.body));
+  const personal = await (
+    await getActivity(request("/api/activity", "GET", undefined, owner))
+  ).json();
+  assert.equal(personal.total, 1);
+  assert.equal(personal.items[0].title, "Her private hello");
+  assert.equal(
+    (await getMoment(request(`/api/moments/${entry.id}`, "GET"), context(entry.id))).status,
+    401,
+  );
+  const moment = await (
+    await getMoment(
+      angelRequest(`/api/moments/${entry.id}`, "GET", undefined, angel),
+      context(entry.id),
+    )
+  ).json();
+  assert.equal(moment.id, entry.id);
+  assert.equal("sequence" in moment, false);
+  assert.equal(
+    (await getMoment(angelRequest("/api/moments/no", "GET", undefined, angel), context("no")))
+      .status,
+    400,
+  );
+  await revokeAngel(request("/api/recipient/invite", "DELETE", undefined, owner));
+  assert.equal(
+    (await getActivity(angelRequest("/api/activity", "GET", undefined, angel))).status,
+    401,
+  );
+});
+
+test("read bookmarks sync by role, retry once, and an edited letter becomes unread again", async () => {
+  const note = letter();
+  await saveLetter(note, true);
+  const item = (await readActivity("angel")).items[0];
+  await Promise.all(
+    Array.from({ length: 6 }, () =>
+      markActivityRead("angel", { kind: item.kind, id: item.id, version: item.version }),
+    ),
+  );
+  const read = await readActivity("angel");
+  assert.equal(read.total, 0);
+  assert.deepEqual(read.readLetters, [note.id]);
+  assert.equal(read.unreadLetters, 0);
+  assert.equal(await store.db.collection("activity_reads").countDocuments(), 1);
+  await assert.rejects(
+    markActivityRead("owner", { kind: "letter", id: item.id, version: item.version }),
+    { status: 404 },
+  );
+  await store.db
+    .collection<{ _id: string } & Record<string, unknown>>("letters")
+    .updateOne(
+      { _id: note.id },
+      { $set: { body: "New words", updatedAt: "2030-01-01T00:00:00.000Z" } },
+    );
+  const changed = await readActivity("angel");
+  assert.equal(changed.unreadLetters, 1);
+  assert.deepEqual(changed.readLetters, []);
+  await assert.rejects(
+    markActivityRead("angel", { kind: item.kind, id: item.id, version: item.version }),
+    { status: 409 },
+  );
+  assert.equal((await readActivity("angel")).total, 1);
+});
+
+test("activity read mutations reject forged versions, injected roles, and foreign origins", async () => {
+  const angel = await createInvitation(),
+    note = letter();
+  await saveLetter(note, true);
+  const input = { kind: "letter", id: note.id, version: (await readLetter(note.id)).updatedAt };
+  assert.equal((await postActivity(request("/api/activity", "POST", input))).status, 401);
+  const forged = request("/api/activity", "POST", input, undefined, "https://other.example");
+  forged.cookies.set(ANGEL_COOKIE, angel);
+  assert.equal((await postActivity(forged)).status, 403);
+  assert.equal(
+    (await postActivity(angelRequest("/api/activity", "POST", { ...input, role: "owner" }, angel)))
+      .status,
+    400,
+  );
+  assert.equal(
+    (
+      await postActivity(
+        angelRequest("/api/activity", "POST", { ...input, version: "forged" }, angel),
+      )
+    ).status,
+    409,
+  );
+  assert.equal(await store.db.collection("activity_reads").countDocuments(), 0);
+  assert.equal(
+    (await postActivity(angelRequest("/api/activity", "POST", input, angel))).status,
+    200,
+  );
+});
+
+test("owner tasks stay pending until the wish is planned or the reflection is acknowledged", async () => {
+  const wishId = randomUUID();
+  await addWish({ id: wishId, text: "A quiet picnic", category: "together" }, "angel");
+  const minus = sticker("minus");
+  await addSticker(minus);
+  await changeRepair(minus.id, reflection(), "angel");
+  const inbox = await readActivity("owner");
+  assert.equal(inbox.total, 2);
+  for (const item of inbox.items) {
+    assert.equal(item.pending, true);
+    await markActivityRead("owner", { kind: item.kind, id: item.id, version: item.version });
+  }
+  assert.equal((await readActivity("owner")).total, 2);
+  assert.equal((await readActivity("angel")).total, 0);
+  const owner = await createSession();
+  assert.equal(
+    (
+      await patchWish(
+        request(
+          `/api/wishes/${wishId}`,
+          "PATCH",
+          { revision: 0, status: "planned", note: "Saturday" },
+          owner,
+        ),
+        context(wishId),
+      )
+    ).status,
+    200,
+  );
+  await changeRepair(minus.id, { action: "acknowledge", revision: 1, note: "Thank you" }, "owner");
+  assert.equal((await readActivity("owner")).total, 0);
+  assert.deepEqual((await readActivity("angel")).items.map((item) => item.kind).sort(), [
+    "repair",
+    "wish",
+  ]);
+});
+
+test("inboxes paginate all unread items with exact totals, independent of the board limit", async () => {
+  const createdAt = new Date().toISOString();
+  await store.db.collection<{ _id: string } & Record<string, unknown>>("replies").insertMany(
+    Array.from({ length: 35 }, (_, index) => ({
+      _id: `reply-${index.toString().padStart(2, "0")}`,
+      id: `reply-${index}`,
+      from: "angel",
+      stickerId: randomUUID(),
+      text: `Private reply ${index}`,
+      createdAt,
+    })),
+  );
+  const pages = await Promise.all([0, 1, 2].map((page) => readActivity("owner", page)));
+  assert.deepEqual(
+    pages.map((page) => page.items.length),
+    [12, 12, 11],
+  );
+  assert.ok(pages.every((page) => page.total === 35));
+  assert.equal(new Set(pages.flatMap((page) => page.items.map((item) => item.id))).size, 35);
+});
+
+test("the photo gallery reaches old attached photos with stable cursor pagination", async () => {
+  const createdAt = new Date().toISOString();
+  const entries = Array.from({ length: 150 }, (_, index) => {
+    const entry = sticker();
+    return {
+      ...entry,
+      _id: entry.id,
+      sequence: index + 1,
+      createdAt,
+      ...(index < 30 ? { photo: { id: randomUUID(), width: 400, height: 300 } } : {}),
+    };
+  });
+  await store.stickers.insertMany(entries);
+  await store.db.collection<{ _id: string } & Record<string, unknown>>("photos").insertOne({
+    _id: randomUUID(),
+    data: Buffer.from("Unattached private upload"),
+    expiresAt: new Date(Date.now() + 60000),
+  });
+  const first = await (await getMemories(request("/api/memories", "GET"))).json();
+  assert.equal(first.items.length, 24);
+  assert.equal(first.items[0].id, entries[29].id);
+  assert.equal(first.next, 7);
+  assert.equal("sequence" in first.items[0], false);
+  const second = await (
+    await getMemories(request(`/api/memories?before=${first.next}`, "GET"))
+  ).json();
+  assert.equal(second.items.length, 6);
+  assert.equal(second.next, null);
+  assert.equal(new Set([...first.items, ...second.items].map((item) => item.id)).size, 30);
+  assert.ok(!JSON.stringify(first).includes("Unattached private upload"));
+});
+
+test("daily throwbacks are real older positive photo memories and remain stable for the day", async () => {
+  const positive = sticker(),
+    minus = sticker("minus");
+  await addSticker(positive);
+  await addSticker(minus);
+  await store.stickers.updateMany(
+    {},
+    {
+      $set: {
+        photo: { id: randomUUID(), width: 400, height: 400 },
+        createdAt: "2026-01-01T12:00:00.000Z",
+      },
+    },
+  );
+  const now = new Date("2026-06-03T13:00:00Z");
+  assert.equal((await readActivity("angel", 0, now)).memory?.id, positive.id);
+  assert.deepEqual(
+    (await readActivity("angel", 0, now)).memory,
+    (await readActivity("angel", 0, new Date("2026-06-03T18:00:00Z"))).memory,
+  );
+  assert.equal((await readActivity("owner", 0, now)).memory, null);
+});
+
+test("room ambience survives saves, validates choices, and follows Belgrade's daylight-saving timezone", async () => {
+  const owner = await createSession();
+  const legacy = structuredClone(defaultRoom) as Partial<typeof defaultRoom>;
+  delete legacy.ambience;
+  await store.db
+    .collection<{ _id: string } & Record<string, unknown>>("rooms")
+    .insertOne({ _id: "main", config: legacy, revision: 8, visits: 4, lastVisit: null });
+  assert.equal((await readRoom()).config.ambience, "auto");
+  const config = (await readRoom()).config;
+  config.ambience = "sunset";
+  const response = await patchRoom(request("/api/room", "PATCH", { revision: 8, config }, owner));
+  assert.equal(response.status, 200);
+  assert.equal((await readRoom()).config.ambience, "sunset");
+  assert.equal((await readRoom()).visits, 4);
+  assert.equal(
+    (
+      await patchRoom(
+        request(
+          "/api/room",
+          "PATCH",
+          { revision: 9, config: { ...config, ambience: "untrusted" } },
+          owner,
+        ),
+      )
+    ).status,
+    400,
+  );
+  assert.equal(roomLight("auto", new Date("2026-07-01T05:00:00Z")), "morning");
+  assert.equal(roomLight("auto", new Date("2026-07-01T15:00:00Z")), "sunset");
+  assert.equal(roomLight("auto", new Date("2026-07-01T19:00:00Z")), "night");
+  assert.equal(roomLight("auto", new Date("2026-01-01T05:00:00Z")), "night");
+  assert.equal(roomLight("sunset", new Date("2026-01-01T05:00:00Z")), "sunset");
 });

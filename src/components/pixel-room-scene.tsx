@@ -7,11 +7,16 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { paletteColor, footprints, type Piece, type RoomConfig } from "@/lib/world";
 import { getTreasure } from "@/lib/treasures";
 import { paintRoomTreasure, paintCompanionTreasure, paintMendedHeart } from "@/lib/treasure-models";
+import type { RoomAction, RoomLight } from "@/lib/living";
 
 type Props = {
   config: RoomConfig;
   selected: Piece | null;
   editable: boolean;
+  exploring: boolean;
+  light: RoomLight;
+  unreadLetter: boolean;
+  onInteract: (action: RoomAction) => void;
   motion: boolean;
   play: number;
   onSelect: (piece: Piece) => void;
@@ -162,7 +167,7 @@ function liveSign(parent: THREE.Group) {
   parent.add(mesh);
 }
 
-function makeRoom(config: RoomConfig) {
+function makeRoom(config: RoomConfig, light: RoomLight, unreadLetter: boolean) {
   const accent = paletteColor(config.palette),
     cream = "#fff1e7",
     pale = "#fff9f5",
@@ -192,11 +197,28 @@ function makeRoom(config: RoomConfig) {
   b(-3.06, 3.42, 0, 0.24, 0.16, 6.4, accent);
   // Big pastel window and chunky curtains.
   b(-1.66, 2.16, -2.94, 1.63, 1.49, 0.13, pale);
-  b(-1.66, 2.16, -2.86, 1.42, 1.29, 0.03, "#a5cde6");
+  b(
+    -1.66,
+    2.16,
+    -2.86,
+    1.42,
+    1.29,
+    0.03,
+    light === "night" ? "#4f527e" : light === "sunset" ? "#eeafae" : "#a5cde6",
+  );
   b(-1.66, 2.16, -2.8, 0.07, 1.35, 0.06, pale);
   b(-1.66, 2.16, -2.8, 1.47, 0.07, 0.06, pale);
   shell.pixels(cloud, -1.98, 2.36, -2.79, 0.055, "#fff6ff", 0.01);
   shell.pixels(cloud, -1.33, 1.76, -2.79, 0.042, "#fff6ff", 0.01);
+  if (light === "night") {
+    shell.pixels([" xxx", "xx  ", "xx  ", " xxx"], -1.37, 2.38, -2.78, 0.07, "#ffefb9", 0.01);
+    for (const [x, y] of [
+      [-2.14, 1.85],
+      [-1.58, 1.67],
+      [-2.12, 2.58],
+    ])
+      shell.pixels(star, x, y, -2.78, 0.013, "#ffefdf", 0.01);
+  }
   b(-1.66, 1.4, -2.78, 1.93, 0.12, 0.38, cream);
   for (const side of [-1, 1])
     for (let i = 0; i < 3; i++)
@@ -253,9 +275,50 @@ function makeRoom(config: RoomConfig) {
     0.03,
   );
   const art = wallArt.finish();
+  art.userData.action = "memories";
   art.rotation.y = Math.PI / 2;
   art.position.set(-2.94, 2.16, 0.68);
   root.add(art);
+  function interactive(
+    action: RoomAction,
+    x: number,
+    y: number,
+    z: number,
+    paint: (p: Painter) => void,
+  ) {
+    const p = painter();
+    paint(p);
+    const object = p.finish();
+    object.position.set(x, y, z);
+    object.userData.action = action;
+    root.add(object);
+    return object;
+  }
+  interactive("letters", 2.55, 1.9, -2.76, (p) => {
+    p.box(0, 0, 0, 0.55, 0.48, 0.24, accent);
+    p.box(0, 0.24, 0, 0.62, 0.08, 0.3, pale);
+    p.box(0, 0.08, 0.137, 0.37, 0.042, 0.02, dark);
+    p.pixels(heart, 0, -0.16, 0.145, 0.035, pale, 0.025);
+    if (unreadLetter) {
+      p.box(0.31, 0.25, 0.03, 0.035, 0.38, 0.035, "#dba356");
+      p.box(0.38, 0.41, 0.03, 0.16, 0.12, 0.045, pink);
+      p.box(0, 0.15, 0.18, 0.25, 0.18, 0.025, "#fff7df");
+      p.pixels(heart, 0, 0.12, 0.204, 0.017, pink, 0.01);
+    }
+  });
+  interactive("wishes", 1.0, 2.77, -2.62, (p) => {
+    p.box(0, 0.1, 0, 0.29, 0.34, 0.26, "#d4bce8");
+    p.box(0, 0.29, 0, 0.31, 0.06, 0.27, "#ffe1a1");
+    p.pixels(star, 0, 0.04, 0.14, 0.028, pale, 0.018);
+  });
+  const cabinet = interactive("treasures", -2.86, 1.05, 1.2, (p) => {
+    p.box(0, 0, 0, 0.9, 0.66, 0.25, pale);
+    p.box(0, 0, 0.15, 0.76, 0.52, 0.025, "#d7b5dd");
+    p.box(0, 0, 0.18, 0.025, 0.5, 0.035, "#fff1d1");
+    for (const side of [-1, 1]) p.box(side * 0.08, 0, 0.21, 0.05, 0.05, 0.035, "#dfb36b");
+    p.pixels(star, 0, 0.37, 0.05, 0.05, "#ffe2a2", 0.07);
+  });
+  cabinet.rotation.y = Math.PI / 2;
   if (config.decor === "galaxy") {
     shell.pixels(
       ["  xxxx ", " xx    ", "xxx    ", "xxx    ", "xxx    ", " xx    ", "  xxxx "],
@@ -369,6 +432,7 @@ function makeRoom(config: RoomConfig) {
   });
   // Keep the desk handle for future scene interactions.
   desk.name = "Angel gaming setup";
+  desk.userData.action = "gaming";
   piece("rug", ({ box }) => {
     box(0, 0.025, 0, 2.22, 0.04, 1.52, "#fff4f4");
     box(0, 0.048, 0, 2.03, 0.018, 1.32, "#d3bfe7");
@@ -401,19 +465,61 @@ function makeRoom(config: RoomConfig) {
     box(0, 0.497, 0, 0.11, 0.015, 0.11, pale);
   });
   piece("avatar", (p) => avatar(p, config));
-  piece("companion", (p) => {
+  const friend = piece("companion", (p) => {
     companion(p, config);
     if (config.treasures.companion !== null)
       paintCompanionTreasure(p, getTreasure(config.treasures.companion));
     if (config.treasures.repairCompanion) paintMendedHeart(p, "companion");
+    if (unreadLetter) {
+      p.box(0, 0.22, 0.27, 0.29, 0.18, 0.045, "#fff3db");
+      p.pixels(heart, 0, 0.19, 0.303, 0.018, pink, 0.01);
+    }
   });
+  friend.userData.action = "companion";
   if (config.treasures.room !== null)
-    piece("treasure", (p) => paintRoomTreasure(p, getTreasure(config.treasures.room!)));
+    piece("treasure", (p) =>
+      paintRoomTreasure(p, getTreasure(config.treasures.room!)),
+    ).userData.action = "treasures";
+  const cushion = painter();
+  cushion.box(0, 0.025, 0, 0.7, 0.1, 0.6, "#d6b9e6");
+  cushion.box(0, 0.085, 0, 0.58, 0.06, 0.48, "#f8dbeb");
+  const nap = cushion.finish();
+  nap.position.set(config.layout.companion.x, 0.06, config.layout.companion.z);
+  nap.visible = false;
+  root.add(nap);
+  // Pick a short out-and-back path whose whole swept area clears solid furniture.
+  const base = config.layout.companion;
+  const wander = [
+    [0.65, 0],
+    [-0.65, 0],
+    [0, 0.65],
+    [0, -0.65],
+  ].find(([dx, dz]) => {
+    for (let step = 0; step <= 8; step++) {
+      const x = base.x + (dx * step) / 8,
+        z = base.z + (dz * step) / 8;
+      if (Math.abs(x) > 2.5 || Math.abs(z) > 2.5) return false;
+      for (const key of [
+        "bed",
+        "desk",
+        "plant",
+        "seat",
+        ...(config.treasures.room !== null ? ["treasure"] : []),
+      ] as Piece[]) {
+        const pos = config.layout[key],
+          size = footprints[key];
+        const w = size[pos.turn % 2 ? 1 : 0],
+          d = size[pos.turn % 2 ? 0 : 1];
+        if (Math.abs(x - pos.x) < w / 2 + 0.42 && Math.abs(z - pos.z) < d / 2 + 0.38) return false;
+      }
+    }
+    return true;
+  }) || [0, 0];
   const floaters: THREE.Object3D[] = [];
   root.traverse((object) => {
     if (typeof object.userData.hover === "number") floaters.push(object);
   });
-  return { root, pieces, floaters };
+  return { root, pieces, floaters, nap, wander };
 }
 function bow(p: Painter, x: number, y: number, z: number, color: string, size = 0.1) {
   p.box(x - size, y, z, size * 1.5, size * 1.5, size, color);
@@ -532,7 +638,7 @@ export default function PixelRoomScene(props: Props) {
   const host = useRef<HTMLDivElement>(null),
     latest = useRef(props);
   const engine = useRef<{
-    rebuild: (config: RoomConfig) => void;
+    rebuild: (config: RoomConfig, light: RoomLight, unread: boolean) => void;
     select: (piece: Piece | null) => void;
     reset: () => void;
     zoom: (amount: number) => void;
@@ -588,7 +694,8 @@ export default function PixelRoomScene(props: Props) {
       controls.update();
       dirty = true;
     }
-    scene.add(new THREE.HemisphereLight("#fff6fc", "#b5a0c8", 2.3));
+    const ambient = new THREE.HemisphereLight("#fff6fc", "#b5a0c8", 2.3);
+    scene.add(ambient);
     const key = new THREE.DirectionalLight("#fff3df", 1.8);
     key.position.set(2.5, 8, 5);
     key.castShadow = true;
@@ -603,8 +710,25 @@ export default function PixelRoomScene(props: Props) {
     const visualKey = (config: RoomConfig) =>
       JSON.stringify({ ...config, companion: { ...config.companion, name: "" } });
     let currentConfig = latest.current.config;
-    let currentVisualKey = visualKey(currentConfig);
-    let world = makeRoom(currentConfig);
+    const appearance = (config: RoomConfig, light: RoomLight, unread: boolean) =>
+      visualKey(config) + light + unread;
+    let currentVisualKey = appearance(
+      currentConfig,
+      latest.current.light,
+      latest.current.unreadLetter,
+    );
+    function lighting(light: RoomLight) {
+      renderer.setClearColor(
+        light === "night" ? "#e7ddec" : light === "sunset" ? "#ffebdf" : "#faedf8",
+        1,
+      );
+      ambient.intensity = light === "night" ? 1.65 : 2.3;
+      ambient.color.set(light === "night" ? "#d1ccff" : "#fff6fc");
+      key.color.set(light === "sunset" ? "#ffb985" : light === "night" ? "#dbc9ff" : "#fff3df");
+      key.intensity = light === "night" ? 1.2 : 1.8;
+    }
+    lighting(latest.current.light);
+    let world = makeRoom(currentConfig, latest.current.light, latest.current.unreadLetter);
     scene.add(world.root);
     const heartPainter = painter();
     heartPainter.pixels(heart, 0, 0, 0, 0.06, "#ed81af", 0.07);
@@ -644,15 +768,15 @@ export default function PixelRoomScene(props: Props) {
       dirty = true;
     }
     engine.current = {
-      rebuild(config) {
-        if (config === currentConfig) return;
+      rebuild(config, light, unread) {
         currentConfig = config;
-        const nextVisualKey = visualKey(config);
+        const nextVisualKey = appearance(config, light, unread);
         if (nextVisualKey === currentVisualKey) return;
         currentVisualKey = nextVisualKey;
         scene.remove(world.root);
         dispose(world.root);
-        world = makeRoom(config);
+        world = makeRoom(config, light, unread);
+        lighting(light);
         scene.add(world.root);
         select(latest.current.selected);
         dirty = true;
@@ -691,7 +815,10 @@ export default function PixelRoomScene(props: Props) {
       down = { x: e.clientX, y: e.clientY };
     };
     const upHandler = (e: PointerEvent) => {
-      if (!latest.current.editable || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5)
+      if (
+        (!latest.current.editable && !latest.current.exploring) ||
+        Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5
+      )
         return;
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.set(
@@ -699,6 +826,14 @@ export default function PixelRoomScene(props: Props) {
         (-(e.clientY - rect.top) / rect.height) * 2 + 1,
       );
       raycaster.setFromCamera(pointer, camera);
+      if (latest.current.exploring) {
+        const hit = raycaster.intersectObject(world.root, true)[0];
+        let object: THREE.Object3D | null = hit?.object || null;
+        while (object && !object.userData.action) object = object.parent;
+        if (object?.userData.action)
+          latest.current.onInteract(object.userData.action as RoomAction);
+        return;
+      }
       const hit = raycaster.intersectObjects([...world.pieces.values()], true)[0];
       if (hit) {
         let obj: THREE.Object3D | null = hit.object;
@@ -742,6 +877,13 @@ export default function PixelRoomScene(props: Props) {
       const companion = world.pieces.get("companion")!,
         avatar = world.pieces.get("avatar")!;
       const playful = moving && time - playStart < 1600;
+      const sleep = latest.current.exploring && latest.current.light === "night" && !playful;
+      const walking = latest.current.exploring && !sleep && moving && !playful;
+      const distance = walking ? (1 - Math.cos(((time % 16000) / 16000) * Math.PI * 2)) / 2 : 0;
+      companion.position.x = latest.current.config.layout.companion.x + world.wander[0] * distance;
+      companion.position.z = latest.current.config.layout.companion.z + world.wander[1] * distance;
+      companion.rotation.z = sleep ? -0.12 : 0;
+      world.nap.visible = sleep;
       floatingHeart.visible = playful;
       if (playful) {
         floatingHeart.position.set(
@@ -755,7 +897,7 @@ export default function PixelRoomScene(props: Props) {
         );
       }
       companion.position.y =
-        0.045 +
+        (sleep ? 0.14 : 0.045) +
         (moving ? Math.sin(time / 450) * 0.018 : 0) +
         (playful ? Math.abs(Math.sin((time - playStart) / 130)) * 0.25 : 0);
       companion.rotation.y =
@@ -794,11 +936,11 @@ export default function PixelRoomScene(props: Props) {
     };
   }, [attempt]);
   useEffect(() => {
-    engine.current?.rebuild(props.config);
-  }, [props.config]);
+    engine.current?.rebuild(props.config, props.light, props.unreadLetter);
+  }, [props.config, props.light, props.unreadLetter]);
   useEffect(() => {
     engine.current?.select(props.selected);
-  }, [props.selected, props.editable, props.motion]);
+  }, [props.selected, props.editable, props.motion, props.exploring]);
   return (
     <div className="room-stage-wrap">
       <div className="room-stage" ref={host} data-testid="pixel-room-stage" />
@@ -841,7 +983,11 @@ export default function PixelRoomScene(props: Props) {
         </div>
       )}
       <span className="room-stage-caption">
-        {failed ? "Your saved room is safe" : "Drag to look around · pinch to zoom"}
+        {failed
+          ? "Your saved room is safe"
+          : props.exploring
+            ? "Tap a little object · drag to look around"
+            : "Drag to look around · pinch to zoom"}
       </span>
     </div>
   );

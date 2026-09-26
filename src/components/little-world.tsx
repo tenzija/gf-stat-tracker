@@ -8,6 +8,7 @@ export type WorldSelection = {
   page: "room" | "wishes";
   initialTreasure?: number;
   inventory?: boolean;
+  initialWish?: string;
 } | null;
 
 function RoomIllustration() {
@@ -83,6 +84,8 @@ export function LittleWorld({
   milestones,
   selection,
   onSelect,
+  onNavigate,
+  unreadLetters,
 }: {
   owner: boolean;
   recipient: boolean;
@@ -90,6 +93,8 @@ export function LittleWorld({
   milestones: number;
   selection: WorldSelection;
   onSelect: (selection: WorldSelection) => void;
+  onNavigate: (action: "letters" | "memories" | "wishes") => void;
+  unreadLetters: number;
 }) {
   return (
     <section
@@ -162,6 +167,8 @@ export function LittleWorld({
           onClose={() => onSelect(null)}
           initialTreasure={selection.initialTreasure}
           inventory={selection.inventory}
+          onNavigate={onNavigate}
+          unreadLetters={unreadLetters}
         />
       )}
       {selection?.page === "wishes" && (
@@ -170,6 +177,7 @@ export function LittleWorld({
           recipient={recipient}
           motion={motion}
           onClose={() => onSelect(null)}
+          initialWish={selection.initialWish}
         />
       )}
     </section>

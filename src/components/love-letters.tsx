@@ -17,13 +17,21 @@ export function LoveLetters({
   owner,
   onChange,
   onModalChange,
+  selected,
+  onSelect,
+  readLetterIds,
+  onRead,
 }: {
   letters: LetterPreview[];
   owner: boolean;
   onChange: () => Promise<void>;
   onModalChange: (open: boolean) => void;
+  selected: LetterPreview | null;
+  onSelect: (letter: LetterPreview | null) => void;
+  readLetterIds?: string[];
+  onRead?: (id: string, version: string) => void;
 }) {
-  const [selected, setSelected] = useState<LetterPreview | null>(null);
+  const setSelected = onSelect;
   const [editor, setEditor] = useState<LoveLetter | "new" | null>(null);
   const [opened, setOpened] = useState<string[]>([]);
   const hasModal = Boolean(selected || editor);
@@ -45,7 +53,8 @@ export function LoveLetters({
     });
     return () => cancelAnimationFrame(frame);
   }, []);
-  function remember(id: string) {
+  function remember(id: string, version: string) {
+    onRead?.(id, version);
     setOpened((previous) => {
       const next = [...new Set([...previous, id])].slice(-100);
       try {
@@ -91,7 +100,7 @@ export function LoveLetters({
               <span className="envelope-caption">OPEN WHEN…</span>
               <strong>{letter.title}</strong>
               <span className="letter-state">
-                {opened.includes(letter.id)
+                {(readLetterIds || opened).includes(letter.id)
                   ? "A favorite to read again"
                   : "A little love, waiting for you"}
               </span>
@@ -148,7 +157,7 @@ function LetterReader({
   preview: LetterPreview;
   owner: boolean;
   onClose: () => void;
-  onRead: (id: string) => void;
+  onRead: (id: string, version: string) => void;
   onEdit: (letter: LoveLetter) => void;
 }) {
   const [letter, setLetter] = useState<LoveLetter | null>(null);
@@ -161,7 +170,7 @@ function LetterReader({
       .then((next) => {
         if (active) {
           setLetter(next);
-          read.current(next.id);
+          read.current(next.id, next.updatedAt);
         }
       })
       .catch((error: unknown) => {
