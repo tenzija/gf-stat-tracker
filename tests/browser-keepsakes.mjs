@@ -4,6 +4,7 @@ import { chromium, expect } from "@playwright/test";
 import sharp from "sharp";
 import { checkWorldBrowser } from "./browser-world.mjs";
 import { checkTreasureBrowser } from "./browser-treasures.mjs";
+import { checkLivingBrowser } from "./browser-living.mjs";
 
 // Only called by smoke-test.mjs against its disposable local database.
 export async function checkKeepsakeBrowser({ origin, password, seedJourney }) {
@@ -170,6 +171,7 @@ export async function checkKeepsakeBrowser({ origin, password, seedJourney }) {
     await owner.getByRole("button", { name: "Send a little love" }).click();
     await expect(owner.getByText("More little adventures soon.", { exact: true })).toBeVisible();
     await owner.getByRole("button", { name: "Back to my sticker book" }).click();
+    await checkLivingBrowser({ owner, angel, invitation, origin, pageFor, noOverflow });
     await checkWorldBrowser({ owner, angel, invitation, origin, pageFor, noOverflow });
     await checkTreasureBrowser({ owner, angel, origin, pageFor, noOverflow, seedJourney });
     await owner.getByRole("button", { name: "Personalize", exact: true }).click();

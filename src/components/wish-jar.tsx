@@ -14,11 +14,13 @@ export default function WishJar({
   recipient,
   motion,
   onClose,
+  initialWish,
 }: {
   owner: boolean;
   recipient: boolean;
   motion: boolean;
   onClose: () => void;
+  initialWish?: string;
 }) {
   const allowed = owner || recipient;
   const [wishes, setWishes] = useState<Wish[]>([]),
@@ -36,6 +38,7 @@ export default function WishJar({
   const [note, setNote] = useState("");
   const [confirmClose, setConfirmClose] = useState(false);
   const active = useRef(true),
+    openedInitial = useRef(false),
     operation = useRef(false),
     requestId = useRef<string | null>(null),
     loadVersion = useRef(0);
@@ -45,6 +48,15 @@ export default function WishJar({
       const result = await api<{ wishes: Wish[] }>("/api/wishes");
       if (active.current && version === loadVersion.current) {
         setWishes(result.wishes);
+        if (initialWish && !openedInitial.current) {
+          openedInitial.current = true;
+          const wish = result.wishes.find((item) => item.id === initialWish);
+          if (wish) {
+            setFilter(wish.status);
+            setSelected(wish.id);
+            setNote(wish.note);
+          }
+        }
         setError("");
       }
     } catch (e) {
@@ -53,7 +65,7 @@ export default function WishJar({
     } finally {
       if (active.current && version === loadVersion.current) setLoading(false);
     }
-  }, []);
+  }, [initialWish]);
   useEffect(() => {
     active.current = true;
     const timer = setTimeout(() => {

@@ -7,6 +7,7 @@ export async function checkWorldBrowser({ owner, angel, invitation, origin, page
   async function openRoom(page) {
     await page.getByRole("button", { name: /Enter your bedroom/ }).click();
     await expect(page.getByRole("dialog", { name: "Your pixel bedroom" })).toBeVisible();
+    await page.getByRole("button", { name: "Decorate my room", exact: true }).click();
     await expect(page.getByRole("tab", { name: "Bedroom", exact: true })).toBeVisible();
   }
   async function close(page) {

@@ -64,6 +64,12 @@ async function initialize(client: MongoClient, name: string) {
     store.db.collection("replies").createIndex({ stickerId: 1, createdAt: 1, id: 1 }),
     store.db.collection("wishes").createIndex({ createdAt: -1, id: -1 }),
     store.db.collection("repairs").createIndex({ status: 1, updatedAt: -1, stickerId: 1 }),
+    store.db.collection("replies").createIndex({ from: 1, createdAt: -1 }),
+    store.db.collection("wishes").createIndex({ status: 1, from: 1, updatedAt: -1 }),
+    store.stickers.createIndex(
+      { sequence: -1 },
+      { name: "published_photo_history", partialFilterExpression: { photo: { $exists: true } } },
+    ),
   ]);
   try {
     await store.boards.updateOne(

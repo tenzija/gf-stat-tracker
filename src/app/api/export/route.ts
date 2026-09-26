@@ -5,6 +5,7 @@ import { storageFailure } from "@/lib/http";
 import { exportKeepsakes } from "@/lib/keepsakes";
 import { readRoom, readWishes } from "@/lib/world-store";
 import { exportRepairs } from "@/lib/repair-store";
+import { exportActivityReads } from "@/lib/living-store";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET(request: NextRequest) {
@@ -14,12 +15,13 @@ export async function GET(request: NextRequest) {
     return new NextResponse(
       JSON.stringify(
         {
-          version: 4,
+          version: 5,
           exportedAt: new Date().toISOString(),
           ...(await readBoard(2147483647)),
           ...(await exportKeepsakes()),
           room: await readRoom(true),
           repairs: await exportRepairs(),
+          readBookmarks: await exportActivityReads(),
           wishes: await readWishes(),
           photoNote:
             "Photo files are separate from this JSON. Download them from each moment while signed in.",

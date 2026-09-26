@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import dynamic from "next/dynamic";
 import {
   useCallback,
   useEffect,
@@ -19,6 +20,9 @@ import {
   Gift,
   Heart,
   HeartHandshake,
+  House,
+  Camera,
+  Inbox,
   LockKeyhole,
   LogOut,
   MessageCircleHeart,
@@ -43,6 +47,8 @@ import { getTreasure } from "@/lib/treasures";
 import { MomentDialog } from "./moment-dialog";
 import { PhotoPicker } from "./photo-picker";
 import { InvitationControls, useRecipientAccess } from "./recipient-access";
+import { Today, ActivityInbox, useActivity } from "./today";
+import type { ActivityItem } from "@/lib/living";
 import { api } from "@/lib/client-api";
 import {
   characterInfo,
@@ -55,10 +61,13 @@ import {
   type Milestone,
   type Sticker,
   type StickerKind,
+  type LetterPreview,
+  type LoveLetter,
 } from "@/lib/types";
 
 type Modal = "login" | "sticker" | "settings" | "magic" | "how" | null;
 type Preferences = { sound: boolean; motion: boolean };
+const PhotoMemories = dynamic(() => import("./photo-memories"));
 
 function CharacterImage({
   character,
@@ -148,6 +157,11 @@ export function LoveArcade({
     lock: lockReplies,
   } = useRecipientAccess();
   const [lettersOpen, setLettersOpen] = useState(false);
+  const [selectedLetter, setSelectedLetter] = useState<LetterPreview | null>(null);
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const [memoriesOpen, setMemoriesOpen] = useState(false);
+  const [returnToRoom, setReturnToRoom] = useState(false);
+  const activity = useActivity(owner, recipient);
   const [worldOpen, setWorldOpen] = useState<WorldSelection>(null);
   const [preferences, setPreferences] = useState<Preferences>({ sound: false, motion: true });
   const [modal, setModal] = useState<Modal>(null);
@@ -168,8 +182,16 @@ export function LoveArcade({
     celebrationRef.current = celebrate;
   }, [celebrate]);
   useEffect(() => {
-    modalOpen.current = Boolean(modal || milestone || selectedSticker || lettersOpen || worldOpen);
-  }, [modal, milestone, selectedSticker, lettersOpen, worldOpen]);
+    modalOpen.current = Boolean(
+      modal ||
+      milestone ||
+      selectedSticker ||
+      lettersOpen ||
+      worldOpen ||
+      inboxOpen ||
+      memoriesOpen,
+    );
+  }, [modal, milestone, selectedSticker, lettersOpen, worldOpen, inboxOpen, memoriesOpen]);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -285,6 +307,83 @@ export function LoveArcade({
   const progress = board.positiveCount % 3;
   const nextOrdinal = Math.floor(board.positiveCount / 3) + 1;
   const nextMilestone = getMilestoneInfo(nextOrdinal);
+  function section(id: string) {
+    requestAnimationFrame(() => {
+      const element = document.getElementById(id);
+      element?.scrollIntoView({
+        behavior:
+          preferences.motion && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+            ? "smooth"
+            : "instant",
+        block: "start",
+      });
+      const heading = element?.querySelector("h2");
+      if (heading) {
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+      }
+    });
+  }
+  function closeInbox() {
+    setInboxOpen(false);
+    activity.setPage(0);
+    void activity.refresh();
+  }
+  async function openMoment(id: string) {
+    const sticker = await api<Sticker>(`/api/moments/${id}`);
+    setInboxOpen(false);
+    setSelectedSticker(sticker);
+  }
+  async function openActivity(item: ActivityItem) {
+    if (item.kind === "letter") {
+      const letter = await api<LoveLetter>(`/api/letters/${item.targetId}`);
+      setInboxOpen(false);
+      setSelectedLetter(letter);
+    } else if (item.kind === "milestone") {
+      setInboxOpen(false);
+      setWorldOpen({ page: "room", initialTreasure: Number(item.targetId) });
+    } else if (item.kind === "wish") {
+      setInboxOpen(false);
+      setWorldOpen({ page: "wishes", initialWish: item.targetId });
+    } else await openMoment(item.targetId);
+    if (!item.pending) {
+      try {
+        await activity.mark(item);
+      } catch {
+        setToast(
+          "Your update opened. Its read marker couldn't sync; you can mark it read from your inbox.",
+        );
+      }
+    }
+  }
+  function roomNavigate(action: "letters" | "memories" | "wishes") {
+    setWorldOpen(null);
+    if (action === "wishes") {
+      setReturnToRoom(true);
+      setWorldOpen({ page: "wishes" });
+    } else if (action === "memories") {
+      setReturnToRoom(true);
+      setMemoriesOpen(true);
+    } else if (action === "letters" && board.letters.length) {
+      const next =
+        board.letters.find((letter) => !activity.feed?.readLetters.includes(letter.id)) ||
+        board.letters[0];
+      setReturnToRoom(true);
+      setSelectedLetter(next);
+    } else {
+      setFilter("photos");
+      section(action === "letters" ? "love-letters" : "collection");
+    }
+  }
+  function selectWorld(selection: WorldSelection) {
+    if (!selection && returnToRoom) {
+      setReturnToRoom(false);
+      setWorldOpen({ page: "room" });
+    } else {
+      setWorldOpen(selection);
+      if (!selection) void activity.refresh();
+    }
+  }
 
   return (
     <div className="arcade" data-motion={preferences.motion ? "on" : "off"}>
@@ -341,6 +440,20 @@ export function LoveArcade({
       </header>
 
       <main id="main" className="shell">
+        <Today
+          name={board.name}
+          dedication={board.dedication}
+          owner={owner}
+          personal={owner || recipient}
+          activity={activity}
+          onRoom={() => setWorldOpen({ page: "room" })}
+          onInbox={() => {
+            activity.setPage(0);
+            setInboxOpen(true);
+          }}
+          onOpen={openActivity}
+          onMemory={openMoment}
+        />
         {syncError && (
           <div className="sync-notice" role="status">
             Your connection is taking a little break. Showing your last saved moments; we’ll
@@ -499,6 +612,18 @@ export function LoveArcade({
               <ShieldCheck size={17} /> Owner mode <small>Make her day.</small>
             </span>
             <div>
+              <button
+                className="button small secondary"
+                onClick={() => {
+                  activity.setPage(0);
+                  setInboxOpen(true);
+                }}
+              >
+                <Inbox size={15} /> Owner inbox
+                {activity.feed && activity.feed.total > 0 && (
+                  <span className="inbox-count">{activity.feed.total}</span>
+                )}
+              </button>
               <button className="button small secondary" onClick={() => setModal("settings")}>
                 <Settings2 size={15} /> Personalize
               </button>
@@ -777,7 +902,9 @@ export function LoveArcade({
           motion={preferences.motion}
           milestones={Math.floor(board.positiveCount / 3)}
           selection={worldOpen}
-          onSelect={setWorldOpen}
+          onSelect={selectWorld}
+          onNavigate={roomNavigate}
+          unreadLetters={owner ? 0 : activity.feed?.unreadLetters || 0}
         />
 
         <LoveLetters
@@ -785,6 +912,23 @@ export function LoveArcade({
           owner={owner}
           onChange={refreshKeepsakes}
           onModalChange={setLettersOpen}
+          selected={selectedLetter}
+          onSelect={(letter) => {
+            setSelectedLetter(letter);
+            if (!letter && returnToRoom) {
+              setReturnToRoom(false);
+              setWorldOpen({ page: "room" });
+            }
+          }}
+          readLetterIds={recipient && !owner ? activity.feed?.readLetters : undefined}
+          onRead={(id, version) => {
+            if (recipient && !owner)
+              void activity
+                .mark({ kind: "letter", id, version })
+                .catch(() =>
+                  setToast("Your letter is open. Its read bookmark will sync when you reconnect."),
+                );
+          }}
         />
 
         <section
@@ -905,6 +1049,44 @@ export function LoveArcade({
           </span>
         </section>
       </main>
+      <nav className="mobile-world-nav" aria-label="Mobile navigation">
+        <a href="#today">
+          <House size={20} />
+          <span>Home</span>
+        </a>
+        <button onClick={() => setWorldOpen({ page: "room" })}>
+          <Sparkles size={20} />
+          <span>Room</span>
+        </button>
+        <button onClick={() => setMemoriesOpen(true)}>
+          <Camera size={20} />
+          <span>Memories</span>
+        </button>
+        <button onClick={() => setWorldOpen({ page: "wishes" })}>
+          <Heart size={20} />
+          <span>Wishes</span>
+        </button>
+      </nav>
+      {inboxOpen && (owner || recipient) && (
+        <ActivityInbox
+          owner={owner}
+          activity={activity}
+          onClose={closeInbox}
+          onOpen={openActivity}
+        />
+      )}
+      {memoriesOpen && (
+        <PhotoMemories
+          onClose={() => {
+            setMemoriesOpen(false);
+            if (returnToRoom) {
+              setReturnToRoom(false);
+              setWorldOpen({ page: "room" });
+            }
+          }}
+          onOpen={setSelectedSticker}
+        />
+      )}
 
       <footer className="site-footer shell">
         <a className="footer-brand" href="#">
@@ -1063,7 +1245,10 @@ export function LoveArcade({
           }
           owner={owner}
           recipient={recipient}
-          onClose={() => setSelectedSticker(null)}
+          onClose={() => {
+            setSelectedSticker(null);
+            void activity.refresh();
+          }}
           onChange={refreshKeepsakes}
           onKeepsakes={() => {
             setSelectedSticker(null);

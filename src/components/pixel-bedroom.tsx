@@ -5,6 +5,11 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 import {
   Check,
   Gamepad2,
+  Mail,
+  Camera,
+  MoonStar,
+  Sunrise,
+  Sunset,
   Gift,
   Heart,
   LockKeyhole,
@@ -17,6 +22,7 @@ import { Dialog } from "./dialog";
 import { api } from "@/lib/client-api";
 import { characters, characterInfo } from "@/lib/types";
 import { TreasureInventory } from "./treasure-inventory";
+import { ambiences, roomLight, type RoomAction } from "@/lib/living";
 import {
   accessories,
   dailyMessage,
@@ -49,6 +55,8 @@ type Props = {
   onClose: () => void;
   initialTreasure?: number;
   inventory?: boolean;
+  onNavigate: (action: "letters" | "memories" | "wishes") => void;
+  unreadLetters: number;
 };
 type Tab = "room" | "gaming" | "avatar" | "companion" | "treasures";
 const tabs: { id: Tab; label: string }[] = [
@@ -155,7 +163,18 @@ export default function PixelBedroom({
   onClose,
   initialTreasure,
   inventory,
+  onNavigate,
+  unreadLetters,
 }: Props) {
+  const [mode, setMode] = useState<"explore" | "decorate">(
+    inventory || initialTreasure ? "decorate" : "explore",
+  );
+  const [now, setNow] = useState(() => new Date());
+  const [destination, setDestination] = useState<"letters" | "memories" | "wishes" | null>(null);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
   const [room, setRoom] = useState<RoomState | null>(null),
     [draft, setDraft] = useState<RoomConfig | null>(null);
   const [tab, setTab] = useState<Tab>(inventory || initialTreasure ? "treasures" : "room"),
@@ -325,8 +344,30 @@ export default function PixelBedroom({
   }
   function close() {
     if (busy) return;
+    setDestination(null);
     if (dirty) setConfirmClose(true);
     else onClose();
+  }
+  function interact(action: RoomAction) {
+    if (busy) return;
+    if (action === "letters" || action === "memories" || action === "wishes") {
+      if (dirty) {
+        setDestination(action);
+        setConfirmClose(true);
+      } else onNavigate(action);
+    } else if (action === "companion") {
+      setPlay((n) => n + 1);
+      setCompanionNote("A tiny happy dance, just because you're here. ♡");
+    } else {
+      setMode("decorate");
+      setSelected(null);
+      setTab(action === "gaming" ? "gaming" : "treasures");
+      requestAnimationFrame(() =>
+        document
+          .getElementById(`room-tab-${action === "gaming" ? "gaming" : "treasures"}`)
+          ?.focus(),
+      );
+    }
   }
   const disabled = !editable || busy;
   return (
@@ -365,6 +406,20 @@ export default function PixelBedroom({
       )}
       {room && draft && (
         <>
+          <div className="room-mode" aria-label="Room mode">
+            <button
+              aria-pressed={mode === "explore"}
+              onClick={() => {
+                setMode("explore");
+                setSelected(null);
+              }}
+            >
+              Explore my room
+            </button>
+            <button aria-pressed={mode === "decorate"} onClick={() => setMode("decorate")}>
+              Decorate my room
+            </button>
+          </div>
           <div className="room-progress">
             <span>
               <Sparkles size={14} /> {room.milestones} sparkle{" "}
@@ -381,20 +436,64 @@ export default function PixelBedroom({
             <div className="room-view-column">
               <Scene
                 config={draft}
-                selected={selected}
-                editable={editable && !busy}
+                selected={mode === "decorate" ? selected : null}
+                editable={editable && !busy && mode === "decorate"}
+                exploring={mode === "explore"}
+                light={roomLight(draft.ambience, now)}
+                unreadLetter={unreadLetters > 0}
+                onInteract={interact}
                 motion={motion}
                 play={play}
                 onSelect={setSelected}
                 onPlace={place}
               />
+              <div className="room-ambience" role="group" aria-label="Room ambience">
+                {ambiences.map((value) => (
+                  <button
+                    key={value}
+                    aria-pressed={draft.ambience === value}
+                    disabled={disabled}
+                    onClick={() => update({ ambience: value })}
+                  >
+                    {value === "morning" ? (
+                      <Sunrise size={14} />
+                    ) : value === "sunset" ? (
+                      <Sunset size={14} />
+                    ) : value === "night" ? (
+                      <MoonStar size={14} />
+                    ) : (
+                      <Sparkles size={14} />
+                    )}
+                    {value === "auto"
+                      ? "Auto"
+                      : value === "morning"
+                        ? "Morning"
+                        : value === "sunset"
+                          ? "Sunset"
+                          : "Night"}
+                  </button>
+                ))}
+              </div>
+              <p className="ambience-caption">
+                {draft.ambience === "auto"
+                  ? "Following the day in Belgrade"
+                  : "Your favorite light, whenever you like"}{" "}
+                · save to keep your choice
+              </p>
               <div className="companion-bubble">
                 <span className="companion-avatar" aria-hidden="true">
                   ♡
                 </span>
                 <div>
                   <strong>{draft.companion.name} says…</strong>
-                  <p aria-live="polite">{companionNote || dailyMessage(room.day)}</p>
+                  <p aria-live="polite">
+                    {companionNote ||
+                      (unreadLetters > 0
+                        ? "Psst… there's a little letter waiting in your mailbox. ♡"
+                        : roomLight(draft.ambience, now) === "night"
+                          ? "The fairy lights are on. Settle in; your little world is here."
+                          : dailyMessage(room.day))}
+                  </p>
                 </div>
               </div>
               <div className="companion-actions">
@@ -429,7 +528,58 @@ export default function PixelBedroom({
                 midnight in Belgrade.
               </p>
             </div>
-            <div className="room-editor">
+            {mode === "explore" && (
+              <div className="room-explore-panel">
+                <span className="eyebrow">EVERY LITTLE CORNER HAS A STORY</span>
+                <h3>Make yourself at home.</h3>
+                <p>Tap something in your room, or choose a little moment below.</p>
+                <div className="room-destinations">
+                  <button onClick={() => interact("letters")}>
+                    <Mail />
+                    <span>
+                      <strong>Your mailbox</strong>
+                      <small>
+                        {unreadLetters
+                          ? `${unreadLetters} unread ${unreadLetters === 1 ? "letter" : "letters"}, waiting with love`
+                          : "Words from your favorite person"}
+                      </small>
+                    </span>
+                  </button>
+                  <button onClick={() => interact("memories")}>
+                    <Camera />
+                    <span>
+                      <strong>Your memory frame</strong>
+                      <small>A little window into your story</small>
+                    </span>
+                  </button>
+                  <button onClick={() => interact("treasures")}>
+                    <Gift />
+                    <span>
+                      <strong>Your treasure cabinet</strong>
+                      <small>All the little wonders you’ve earned</small>
+                    </span>
+                  </button>
+                  <button onClick={() => interact("wishes")}>
+                    <Heart />
+                    <span>
+                      <strong>Your wish jar</strong>
+                      <small>Something lovely to look forward to</small>
+                    </span>
+                  </button>
+                  <button onClick={() => interact("gaming")}>
+                    <Gamepad2 />
+                    <span>
+                      <strong>Your gaming corner</strong>
+                      <small>Make your dream setup yours</small>
+                    </span>
+                  </button>
+                </div>
+                <p className="room-explore-note">
+                  Your companion is always happy to see you. Tap your little friend for a hello. ♡
+                </p>
+              </div>
+            )}
+            <div className="room-editor" hidden={mode !== "decorate"}>
               {!editable && (
                 <p className="world-lock">
                   <LockKeyhole size={15} /> Open your private invitation to decorate, or unlock
@@ -786,20 +936,30 @@ export default function PixelBedroom({
           <strong>Keep your little changes?</strong>
           <p>Save your room first, or discard these changes.</p>
           <div className="world-buttons">
-            <button className="button primary small" onClick={() => setConfirmClose(false)}>
+            <button
+              className="button primary small"
+              onClick={() => {
+                setConfirmClose(false);
+                setDestination(null);
+              }}
+            >
               Keep decorating
             </button>
             <button
               className="button secondary small"
               onClick={() => {
                 setConfirmClose(false);
+                setDestination(null);
                 void load();
               }}
             >
               Discard & reload
             </button>
-            <button className="button text-button small" onClick={onClose}>
-              Discard & close
+            <button
+              className="button text-button small"
+              onClick={() => (destination ? onNavigate(destination) : onClose())}
+            >
+              {destination ? "Discard & continue" : "Discard & close"}
             </button>
           </div>
         </div>

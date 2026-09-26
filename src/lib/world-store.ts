@@ -3,6 +3,7 @@ import { database, transaction } from "./database";
 import { KeepsakeError } from "./keepsake-errors";
 import { characters } from "./types";
 import { canEquipTreasure, emptyTreasures, MAX_TREASURE_TIER } from "./treasures";
+import { ambiences } from "./living";
 import {
   accessories,
   decorations,
@@ -33,6 +34,7 @@ export const roomSchema = z
     revision: z.number().int().min(0),
     config: z
       .object({
+        ambience: z.enum(ambiences).default("auto"),
         treasures: z
           .object({
             room: z.number().int().min(1).max(MAX_TREASURE_TIER).nullable(),
@@ -110,6 +112,7 @@ function view(
   return {
     config: {
       ...room.config,
+      ambience: room.config.ambience || "auto",
       treasures: { ...emptyTreasures, ...room.config.treasures },
       layout: { ...defaultRoom.layout, ...room.config.layout },
     },

@@ -1,5 +1,6 @@
 import type { Character } from "./types";
 import { emptyTreasures, type EquippedTreasures } from "./treasures";
+import type { Ambience } from "./living";
 
 export type Swatch = {
   id: string;
@@ -76,6 +77,7 @@ export const pieceNames = {
 export type Piece = keyof typeof pieceNames;
 export type Placement = { x: number; z: number; turn: number };
 export type RoomConfig = {
+  ambience: Ambience;
   treasures: EquippedTreasures;
   palette: string;
   setup: (typeof setups)[number]["id"];
@@ -96,6 +98,7 @@ export type RoomConfig = {
   layout: Record<Piece, Placement>;
 };
 export const defaultRoom: RoomConfig = {
+  ambience: "auto",
   treasures: { ...emptyTreasures },
   palette: "rose",
   setup: "cozy",
