@@ -30,7 +30,7 @@ Open the new site's **Owner access** in the footer and sign in with the new pass
 
 ## Run locally
 
-Requires **Node.js 24+** and npm.
+Requires **Node.js 24.x** and npm. The package engine pins this major version so Vercel uses the same runtime family as local validation.
 
 ```sh
 npm ci
