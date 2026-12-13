@@ -518,7 +518,7 @@ export function LoveArcade({
                 className="picnic-image"
               />
               <div className="art-sticker">
-                <PixelHeart /> certified angel energy
+                <PixelHeart /> certified sweetheart energy
               </div>
               <span className="floating-sparkle sparkle-one" aria-hidden="true">
                 ✦

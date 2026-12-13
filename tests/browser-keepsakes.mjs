@@ -120,7 +120,7 @@ export async function checkKeepsakeBrowser({ origin, password, seedJourney }) {
 
     const angel = await pageFor({ width: 390, height: 844 }, true);
     await angel.goto(invitation);
-    await expect(angel.getByText("Welcome, angel.", { exact: false })).toBeVisible();
+    await expect(angel.getByText("Welcome to your little world.", { exact: false })).toBeVisible();
     await expect(angel).toHaveURL(origin + "/");
     await expect(angel.getByRole("button", { name: "Add a sticker", exact: true })).toHaveCount(0);
     await angel.getByRole("button", { name: "Open letter: you need a smile", exact: true }).click();

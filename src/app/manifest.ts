@@ -1,9 +1,10 @@
 import type { MetadataRoute } from "next";
+import { giftDescription, giftTitle } from "@/lib/gift";
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Love Arcade · For My Angel",
+    name: giftTitle,
     short_name: "Love Arcade",
-    description: "Your own little world of love and happy moments.",
+    description: giftDescription,
     start_url: "/",
     display: "standalone",
     background_color: "#fff4f8",

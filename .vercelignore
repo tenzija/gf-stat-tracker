@@ -1,0 +1,11 @@
+.env*
+data/
+test-results/
+tests/
+docs/
+.codex/
+.agents/
+.aws/
+.next/
+node_modules/
+*.tsbuildinfo

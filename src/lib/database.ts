@@ -9,12 +9,9 @@ import {
   type MemoryPhoto,
 } from "./types";
 import { KeepsakeError } from "./keepsake-errors";
+import { gift } from "./gift";
 
-export const defaultSettings = {
-  name: "My Angel",
-  dedication:
-    "For all the little things that make you, you. This little corner of the universe is yours.",
-};
+export const defaultSettings = gift;
 export type BoardDocument = {
   _id: string;
   name: string;

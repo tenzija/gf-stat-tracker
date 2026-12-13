@@ -183,7 +183,7 @@ export function Today({
             ) : (
               <div className="today-empty">
                 <span aria-hidden="true">✿</span>
-                <strong>{owner ? "A little breathing room." : "All caught up, angel."}</strong>
+                <strong>{owner ? "A little breathing room." : "All caught up, lovely."}</strong>
                 <p>
                   {owner
                     ? "New wishes, replies, and reflections will wait here for you."

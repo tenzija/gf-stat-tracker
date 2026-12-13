@@ -1,6 +1,32 @@
 # Love Arcade
 
-A single-page Next.js + TypeScript gift for **My Angel**. A pink pixel-art sticker scrapbook with Hello Kitty, My Melody, Cinnamoroll, and Kuromi, personal notes, and a celebration for every three positive stickers.
+A single-page Next.js + TypeScript gift for **My Sarica Bubamarica**. A pink pixel-art sticker scrapbook with Hello Kitty, My Melody, Cinnamoroll, and Kuromi, personal notes, and a celebration for every three positive stickers.
+
+## Fresh gift deployment
+
+The gift's initial nickname and dedication, page metadata, installed-app name, and generated sharing card use `GIFT_NAME` and `GIFT_DEDICATION`, with defaults in `src/lib/gift.ts`. Set these before building. Owner mode can still edit the board's nickname and dedication; those edits do not change deployment metadata until you update its environment and redeploy.
+
+To start a separate gift using the cluster connection in your existing `.env.local`:
+
+```sh
+npm run setup:fresh -- --project sarica-bubamarica
+```
+
+This creates new production and development databases with zero scores and no memories, photos, letters, wishes, progress, sessions, or invitations. It preserves the original database and backs up `.env.local` to `data/fresh-start/sarica-bubamarica/previous.env.local`. Local development switches to the new development database. The new password is in `data/fresh-start/sarica-bubamarica/owner-access.txt`; save it in your password manager. Repeating the command reuses the same setup and credentials without resetting progress. It refuses unrelated occupied databases.
+
+If you will configure MongoDB during deployment, prepare the files without connecting:
+
+```sh
+npm run setup:fresh -- --project sarica-bubamarica --prepare-only
+```
+
+This generates the same password and separate database names, and switches local configuration to the new development database. It does **not** create or verify either database. An incomplete connection string is left blank in the production environment file; fill `MONGODB_URI` with the complete new Atlas URI in Vercel. Your local URI template remains in `.env.local` for editing. The app initializes the empty database and its indexes on its first successful connection; no migration or reset command is needed after deploying. Preparation can be repeated without rotating the password. The connecting setup command deliberately refuses an already-used database without its setup marker.
+
+After setup succeeds, create a **new** Vercel project in your personal account, using the Next.js preset and Node.js **24.x**. Import the variables from the private `data/fresh-start/sarica-bubamarica/.env.production` file into its **Production** environment. If entering values individually, omit the surrounding quotation marks. Set `APP_URL` to the actual production origin, then deploy from your Git repository or with `vercel --prod`. Environment changes require a redeployment. The `.vercelignore` file excludes local credentials, backups, and test data from CLI deployment uploads. Configure a separate database and matching origin before enabling Preview deployments; do not reuse production credentials there.
+
+If the previous Atlas cluster was deleted, create a new **Free** cluster and a database user first, then replace only `MONGODB_URI` in `.env.local` with its complete connection string before running fresh setup. Do not load sample data. The setup command picks up the updated connection string, including when resuming an earlier failed attempt. Allow your local machine and Vercel to connect through Atlas Network Access. See [Atlas's Free cluster guide](https://www.mongodb.com/docs/atlas/tutorial/deploy-free-tier-cluster/) and [Vercel connection guidance](https://www.mongodb.com/docs/atlas/reference/partner-integrations/vercel/).
+
+Open the new site's **Owner access** in the footer and sign in with the new password. Generate a fresh private invitation for her from Owner mode. The old site's invitation links and sessions do not grant access to the new database. No previous deployment is modified or deleted by fresh setup.
 
 ## Run locally
 
@@ -15,7 +41,7 @@ npm run dev
 
 Open **http://localhost:3000**. Setup generates an owner password and salted scrypt hash; the password is saved in `data/owner-access.txt`. Click **Owner access** in the footer to sign in. Save the password in your password manager, then delete that text file. Setup preserves existing `.env.local` files.
 
-Set `MONGODB_URI` in `.env.local` to the complete Atlas connection string and `MONGODB_DB=love_arcade` before checking the connection or running the app. `npm run db:check` authenticates, pings the database, and checks transaction support without writing data. Use the same server-only environment variables on your host. Credentials are never included in client bundles.
+Set `MONGODB_URI` in `.env.local` to the complete Atlas connection string before checking the connection or running the app. Fresh setup selects separate database names automatically; retain them. For a standalone installation, choose your own `MONGODB_DB` (the default is `love_arcade`). `npm run db:check` authenticates, pings the database, and checks transaction support without writing data. Credentials are never included in client bundles.
 
 The owner password is separate from your MongoDB database-user password. No default or publicly known owner password is shipped. `.env.local`, the initial password file, legacy databases, and test-server downloads are excluded from Git.
 
@@ -129,7 +155,7 @@ If you intentionally need both servers, use `npm run start -- --port 3001` and o
 
 Local production builds use Next.js's default output for `npm run start`. The Dockerfile sets `BUILD_STANDALONE=true` during its build to generate the standalone server used by the container.
 
-The Docker build excludes credentials and data, runs as an unprivileged user, and includes a health check. Compose reads the MongoDB credentials from `.env.local`; no local database volume is needed. Builds do not contact MongoDB. Docker itself has not been exercised in this workspace. No website has been published as part of the local implementation.
+The Docker build excludes credentials and data, runs as an unprivileged user, and includes a health check. Compose reads the MongoDB credentials from `.env.local`; no local database volume is needed. Builds do not contact MongoDB. Docker itself has not been exercised in this workspace.
 
 Both `mongodb+srv://` and standard `mongodb://` Atlas URIs are supported. If Node reports `querySrv ECONNREFUSED` while Windows DNS succeeds, use Atlas's equivalent standard connection string with all seed hosts, TLS, the replica-set name, and authentication database. Do not disable TLS to resolve a DNS error. Keep credentials out of committed files and shell command history.
 
@@ -164,7 +190,7 @@ Responsive breakpoints cover small phones through desktop; images have explicit 
 
 ## Artwork and sharing
 
-The app ships its real picnic illustration, custom Open Graph/X sharing card, pixel-heart favicon, Apple icon, and web manifest. No stock placeholders or runtime image hotlinks. `public/og.png` is personalized for **My Angel**; if you change the nickname substantially, update the artwork too.
+The app ships its real picnic illustration, custom Open Graph/X sharing card, pixel-heart favicon, Apple icon, and web manifest. No stock placeholders or runtime image hotlinks. `/og.png` is generated at build time from `GIFT_NAME`, local fonts, and the four character portraits. Changing the gift name and rebuilding updates the sharing card automatically, without contacting MongoDB.
 
 Artwork sources, generation prompts, and preparation notes are in [docs/ARTWORK.md](docs/ARTWORK.md). Character artwork belongs to Sanrio; this is a personal fan gift and is not affiliated with Sanrio. The repository's source-code license does not grant rights to third-party characters or artwork.
 

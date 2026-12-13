@@ -310,7 +310,9 @@ function Conversation({
                 conversation.replies.map((reply) => (
                   <div key={reply.id} className={`reply-bubble ${reply.from}`}>
                     <div>
-                      <strong>{reply.from === "owner" ? "Your person" : "Angel"}</strong>
+                      <strong>
+                        {reply.from === "owner" ? "Your person" : owner ? "Her reply" : "You"}
+                      </strong>
                       <time dateTime={reply.createdAt}>
                         {new Date(reply.createdAt).toLocaleDateString("en-GB", {
                           day: "numeric",

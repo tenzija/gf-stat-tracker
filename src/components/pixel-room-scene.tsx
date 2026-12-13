@@ -119,11 +119,11 @@ function screen(
     c.fillRect(94, 29, 4, 4);
     c.fillStyle = "#efd5ed";
     c.font = "8px monospace";
-    c.fillText("PLAYER 1: ANGEL", 9, 73);
+    c.fillText("PLAYER ONE", 9, 73);
   } else {
     c.fillStyle = "#f8d5ed";
     c.font = "bold 10px monospace";
-    c.fillText(type === "live" ? "ANGEL IS LIVE" : "COZY CHAT", 9, 24);
+    c.fillText(type === "live" ? "LIVE ON AIR" : "COZY CHAT", 9, 24);
     for (let i = 0; i < 4; i++) {
       c.fillStyle = ["#b9a1e6", "#f5a4c5", "#9bd6e7"][i % 3];
       c.fillRect(10, 32 + i * 10, 6, 6);
@@ -431,7 +431,7 @@ function makeRoom(config: RoomConfig, light: RoomLight, unreadLetter: boolean) {
     }
   });
   // Keep the desk handle for future scene interactions.
-  desk.name = "Angel gaming setup";
+  desk.name = "Your gaming setup";
   desk.userData.action = "gaming";
   piece("rug", ({ box }) => {
     box(0, 0.025, 0, 2.22, 0.04, 1.52, "#fff4f4");

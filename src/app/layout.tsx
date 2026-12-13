@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { gift, giftDescription, giftTitle } from "@/lib/gift";
 import "@fontsource/nunito/latin-400.css";
 import "@fontsource/nunito/latin-600.css";
 import "@fontsource/nunito/latin-700.css";
@@ -11,16 +12,14 @@ import "./world.css";
 import "./treasures.css";
 import "./living.css";
 
-const description =
-  "A little world of love, happy moments, and pixel-perfect magic. A sticker scrapbook made just for My Angel.";
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.APP_URL || "http://localhost:3000"),
-  title: "Love Arcade · For My Angel",
-  description,
+  title: giftTitle,
+  description: giftDescription,
   applicationName: "Love Arcade",
   openGraph: {
-    title: "My Angel, this little world is yours ♡",
-    description,
+    title: `${gift.name}, this little world is yours ♡`,
+    description: giftDescription,
     siteName: "Love Arcade",
     type: "website",
     locale: "en_US",
@@ -30,14 +29,14 @@ export const metadata: Metadata = {
         url: "/og.png",
         width: 1200,
         height: 630,
-        alt: "Love Arcade — a pink pixel-art world made just for My Angel, with Hello Kitty and friends",
+        alt: `Love Arcade — a pink pixel-art world made just for ${gift.name}, with Hello Kitty and friends`,
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Love Arcade · For My Angel",
-    description,
+    title: giftTitle,
+    description: giftDescription,
     images: ["/og.png"],
   },
   icons: {

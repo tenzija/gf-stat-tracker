@@ -31,7 +31,7 @@ export const setups = [
   },
   {
     id: "streamer",
-    name: "Angel is live",
+    name: "Live on air",
     milestones: 3,
     description: "Dual screens, mic, ring light + ON AIR sign.",
   },

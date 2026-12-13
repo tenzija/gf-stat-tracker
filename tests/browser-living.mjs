@@ -70,7 +70,7 @@ export async function checkLivingBrowser({
     await close(angel);
     const second = await pageFor({ width: 390, height: 844 }, true);
     await second.goto(invitation);
-    await expect(second.getByText("Welcome, angel.", { exact: false })).toBeVisible();
+    await expect(second.getByText("Welcome to your little world.", { exact: false })).toBeVisible();
     await expect(
       second
         .locator(".envelope-card")

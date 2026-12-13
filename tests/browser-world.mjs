@@ -58,7 +58,7 @@ export async function checkWorldBrowser({ owner, angel, invitation, origin, page
       "true",
     );
     await owner.getByRole("tab", { name: "Gaming setup", exact: true }).click();
-    await expect(owner.getByRole("button", { name: /Angel is live/ })).toBeDisabled();
+    await expect(owner.getByRole("button", { name: /Live on air/ })).toBeDisabled();
     await owner.getByRole("button", { name: /Double the dream/ }).click();
     await owner.getByRole("tab", { name: "Your avatar", exact: true }).click();
     await owner.getByRole("button", { name: "Skin tone 3", exact: true }).click();
@@ -149,7 +149,7 @@ export async function checkWorldBrowser({ owner, angel, invitation, origin, page
 
     const small = await pageFor({ width: 320, height: 740 }, true);
     await small.goto(invitation);
-    await expect(small.getByText("Welcome, angel.", { exact: false })).toBeVisible();
+    await expect(small.getByText("Welcome to your little world.", { exact: false })).toBeVisible();
     await openRoom(small);
     await expect(small.locator(".room-stage canvas")).toBeVisible();
     await screenshot(small, "bedroom-320px");
@@ -176,7 +176,9 @@ export async function checkWorldBrowser({ owner, angel, invitation, origin, page
       };
     });
     await fallback.goto(invitation);
-    await expect(fallback.getByText("Welcome, angel.", { exact: false })).toBeVisible();
+    await expect(
+      fallback.getByText("Welcome to your little world.", { exact: false }),
+    ).toBeVisible();
     await openRoom(fallback);
     await expect(
       fallback.getByText("A little room, in simple mode", { exact: true }),

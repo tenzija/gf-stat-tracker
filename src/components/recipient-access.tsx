@@ -22,7 +22,7 @@ export function useRecipientAccess() {
         setRecipient(result.recipient);
         if (invited.current)
           setMessage(
-            "Welcome, angel. Your bedroom, wish jar, reactions, and little replies are unlocked on this device. 💗",
+            "Welcome to your little world. Your bedroom, wish jar, reactions, and little replies are unlocked on this device. 💗",
           );
       })
       .catch((error: unknown) => {

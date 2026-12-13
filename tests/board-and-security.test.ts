@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { before, beforeEach, after, test } from "node:test";
 import { randomUUID, scryptSync } from "node:crypto";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { parseEnv } from "node:util";
 import { resolve, join } from "node:path";
 import Database from "better-sqlite3";
 import { NextRequest } from "next/server";
@@ -70,6 +72,7 @@ import { GET as getMoment } from "../src/app/api/moments/[id]/route";
 import { readActivity, markActivityRead } from "../src/lib/living-store";
 import { roomLight } from "../src/lib/living";
 import { addReply, readLetter } from "../src/lib/keepsakes";
+import { initializeFreshDatabase } from "../scripts/fresh-start.mjs";
 
 let server: Awaited<ReturnType<typeof startTestMongo>>;
 let store: Store;
@@ -149,6 +152,156 @@ test("an empty board has real zero scores and no fabricated memories", async () 
   assert.equal(board.score, 0);
   assert.deepEqual(board.milestones, []);
   assert.deepEqual(board.stickers, []);
+});
+
+test("fresh setup isolates all content and can resume without resetting progress", async () => {
+  const name = "fresh_isolated";
+  const plan = {
+    instanceId: randomUUID(),
+    name: "My Sarica Bubamarica",
+    dedication: "Just for you.",
+  };
+  await addSticker(sticker());
+  await initializeFreshDatabase(store.client, plan, name, store.db.databaseName);
+  const fresh = store.client.db(name);
+  const boards = fresh.collection<{
+    _id: string;
+    name: string;
+    positiveCount: number;
+    negativeCount: number;
+    totalStickers: number;
+  }>("boards");
+  const board = await boards.findOne({ _id: "main" });
+  assert.equal(board?.name, plan.name);
+  assert.equal(board?.positiveCount, 0);
+  assert.equal(board?.negativeCount, 0);
+  assert.equal(board?.totalStickers, 0);
+  assert.deepEqual(
+    (await fresh.listCollections({}, { nameOnly: true }).toArray())
+      .map((entry) => entry.name)
+      .sort(),
+    ["boards", "provisioning"],
+  );
+  assert.equal((await readBoard()).positiveCount, 1, "source history is preserved");
+  await boards.updateOne({ _id: "main" }, { $set: { positiveCount: 3 } });
+  await initializeFreshDatabase(store.client, plan, name, store.db.databaseName);
+  assert.equal((await boards.findOne({ _id: "main" }))?.positiveCount, 3);
+});
+
+test("fresh setup refuses occupied databases and another setup's reservation", async () => {
+  const plan = { instanceId: randomUUID(), name: "A new gift", dedication: "Just for you." };
+  const occupied = store.client.db("fresh_occupied");
+  await occupied.collection("memories").insertOne({ note: "Keep this memory." });
+  await assert.rejects(
+    initializeFreshDatabase(store.client, plan, occupied.databaseName, store.db.databaseName),
+    /already contains collections/,
+  );
+  assert.equal(await occupied.collection("memories").countDocuments(), 1);
+  assert.equal(await occupied.collection("boards").countDocuments(), 0);
+  await initializeFreshDatabase(store.client, plan, "fresh_reserved", store.db.databaseName);
+  await assert.rejects(
+    initializeFreshDatabase(
+      store.client,
+      { ...plan, instanceId: randomUUID() },
+      "fresh_reserved",
+      store.db.databaseName,
+    ),
+    /another setup/,
+  );
+  await assert.rejects(
+    initializeFreshDatabase(store.client, plan, store.db.databaseName, store.db.databaseName),
+    /own valid name/,
+  );
+});
+
+test("fresh setup command preserves credentials and resumes with an updated cluster connection", () => {
+  const directory = mkdtempSync(resolve("test-results", "fresh-setup-"));
+  const source = `MONGODB_URI=${server.getUri()}\nMONGODB_DB=previous_gift\nOWNER_PASSWORD_HASH=previous-hash\n`;
+  writeFileSync(join(directory, ".env.local"), source);
+  const run = () => {
+    const result = spawnSync(
+      process.execPath,
+      ["--import", "tsx", resolve("scripts/fresh-start.mjs"), "--project", "isolated-gift"],
+      { cwd: directory, encoding: "utf8", timeout: 20_000, windowsHide: true },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  run();
+  const saved = join(directory, "data", "fresh-start", "isolated-gift");
+  const productionPath = join(saved, ".env.production");
+  const production = parseEnv(readFileSync(productionPath, "utf8"));
+  const local = parseEnv(readFileSync(join(directory, ".env.local"), "utf8"));
+  const access = readFileSync(join(saved, "owner-access.txt"), "utf8");
+  assert.equal(readFileSync(join(saved, "previous.env.local"), "utf8"), source);
+  assert.notEqual(production.MONGODB_DB, "previous_gift");
+  assert.notEqual(local.MONGODB_DB, production.MONGODB_DB);
+  assert.notEqual(production.OWNER_PASSWORD_HASH, "previous-hash");
+  assert.ok(production.OWNER_PASSWORD_HASH);
+  assert.equal(local.OWNER_PASSWORD_HASH, production.OWNER_PASSWORD_HASH);
+  const stale = { ...production, MONGODB_URI: "mongodb://127.0.0.1:1" };
+  writeFileSync(
+    productionPath,
+    Object.entries(stale)
+      .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
+      .join("\n"),
+  );
+  const output = run();
+  const resumed = parseEnv(readFileSync(productionPath, "utf8"));
+  assert.equal(resumed.MONGODB_URI, server.getUri());
+  assert.equal(resumed.OWNER_PASSWORD_HASH, production.OWNER_PASSWORD_HASH);
+  assert.equal(readFileSync(join(saved, "owner-access.txt"), "utf8"), access);
+  assert.equal(output.includes(production.OWNER_PASSWORD_HASH), false);
+});
+
+test("preparation stages fresh credentials without touching MongoDB or exporting placeholder credentials", async () => {
+  const directory = mkdtempSync(resolve("test-results", "fresh-prepare-"));
+  const localPath = join(directory, ".env.local");
+  writeFileSync(localPath, `MONGODB_URI=${server.getUri()}\nMONGODB_DB=previous_gift\n`);
+  const run = (prepare: boolean) =>
+    spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        resolve("scripts/fresh-start.mjs"),
+        "--project",
+        "prepared-gift",
+        ...(prepare ? ["--prepare-only"] : []),
+      ],
+      { cwd: directory, encoding: "utf8", timeout: 10_000, windowsHide: true },
+    );
+  const first = run(true);
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /No database connection or verification was performed/);
+  const directoryPath = join(directory, "data", "fresh-start", "prepared-gift");
+  const productionPath = join(directoryPath, ".env.production");
+  const production = parseEnv(readFileSync(productionPath, "utf8"));
+  const local = parseEnv(readFileSync(localPath, "utf8"));
+  assert.equal(
+    (await store.client.db(production.MONGODB_DB).listCollections().toArray()).length,
+    0,
+  );
+  assert.equal((await store.client.db(local.MONGODB_DB).listCollections().toArray()).length, 0);
+  const passwordFile = readFileSync(join(directoryPath, "owner-access.txt"), "utf8");
+  const placeholder = "mongodb+srv://gift:<db_password>@cluster.example.com/";
+  writeFileSync(
+    localPath,
+    Object.entries({ ...local, MONGODB_URI: placeholder })
+      .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
+      .join("\n"),
+  );
+  const second = run(true);
+  assert.equal(second.status, 0, second.stderr);
+  const prepared = parseEnv(readFileSync(productionPath, "utf8"));
+  assert.equal(prepared.MONGODB_URI, "");
+  assert.equal(prepared.OWNER_PASSWORD_HASH, production.OWNER_PASSWORD_HASH);
+  assert.equal(readFileSync(join(directoryPath, "owner-access.txt"), "utf8"), passwordFile);
+  assert.equal(parseEnv(readFileSync(localPath, "utf8")).MONGODB_URI, placeholder);
+  const rejected = run(false);
+  assert.equal(rejected.status, 1);
+  assert.match(rejected.stderr, /Set a complete MONGODB_URI/);
+  assert.equal(rejected.stderr.includes(placeholder), false);
 });
 
 test("large sparkle journeys load older sticker pages and all milestones across cursor batches", async () => {

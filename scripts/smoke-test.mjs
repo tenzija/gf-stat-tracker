@@ -3,6 +3,8 @@ import { spawn } from "node:child_process";
 import { randomBytes, randomUUID, scryptSync } from "node:crypto";
 import { startTestMongo } from "../tests/mongo-test-server.mjs";
 import { MongoClient } from "mongodb";
+import sharp from "sharp";
+import { gift, giftTitle } from "../src/lib/gift.ts";
 
 // This test boots the compiled app against its own database, never the gift's data.
 const mongo = await startTestMongo();
@@ -19,6 +21,8 @@ const server = spawn(
       ...process.env,
       NODE_ENV: "production",
       APP_URL: origin,
+      GIFT_NAME: gift.name,
+      GIFT_DEDICATION: gift.dedication,
       MONGODB_URI: mongo.getUri(),
       MONGODB_DB: "love_arcade_smoke",
       OWNER_PASSWORD_HASH: hash,
@@ -71,17 +75,31 @@ try {
   assert.equal(page.headers.get("x-frame-options"), "DENY");
   assert.equal(page.headers.get("x-content-type-options"), "nosniff");
   const html = await page.text();
-  assert.ok(html.includes("My Angel") && html.includes("Your sticker book"));
+  assert.ok(html.includes(gift.name) && html.includes("Your sticker book"));
   assert.ok(html.includes(`content="${origin}/og.png"`));
   assert.ok(html.includes('name="twitter:card" content="summary_large_image"'));
   assert.ok(!html.includes(hash) && !html.includes(password));
+  const initial = await (await call("/api/board")).json();
+  assert.equal(initial.name, gift.name);
+  assert.equal(initial.positiveCount, 0);
+  assert.equal(initial.negativeCount, 0);
+  assert.equal(initial.totalStickers, 0);
+  assert.deepEqual(initial.stickers, []);
+  assert.deepEqual(initial.milestones, []);
+  assert.deepEqual(initial.letters, []);
+  const socialCard = await call("/og.png");
+  assert.equal(socialCard.status, 200);
+  assert.match(socialCard.headers.get("content-type"), /^image\/png/);
+  const imageMetadata = await sharp(Buffer.from(await socialCard.arrayBuffer())).metadata();
+  assert.equal(imageMetadata.width, 1200);
+  assert.equal(imageMetadata.height, 630);
+  const manifest = await (await call("/manifest.webmanifest")).json();
+  assert.equal(manifest.name, giftTitle);
   for (const asset of [
     "/art/picnic.webp",
-    "/og.png",
     "/icon.png",
     "/apple-icon.png",
     "/icon-512.png",
-    "/manifest.webmanifest",
     "/characters/kitty.png",
     "/characters/melody.png",
     "/characters/cinna.png",
@@ -128,7 +146,7 @@ try {
       await call(
         "/api/board",
         "PATCH",
-        { name: "My Angel", dedication: "A private test dedication." },
+        { name: gift.name, dedication: "A private test dedication." },
         true,
       )
     ).status,

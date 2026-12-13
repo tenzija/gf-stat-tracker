@@ -323,7 +323,7 @@ function LetterEditor({
           maxLength={4000}
           required
           disabled={busy}
-          placeholder="My angel, there is something I want you to remember…"
+          placeholder="My love, there is something I want you to remember…"
         />
         <p className="field-hint">
           Saving puts this letter in her letterbox immediately. Like the board, letters can be read
